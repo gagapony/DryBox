@@ -27,15 +27,9 @@ struct SystemState {
     // Fan state
     uint8_t fanPWM;          // Fan PWM (0-100)
 
-    // Feature switch
-    bool featureEnabled;     // Feature switch state
-
     // Network state
     bool wifiConnected;      // WiFi connection status - NEW
     bool mqttConnected;     // MQTT connection status - NEW
-
-    // Feature switch state tracking - FIX: Thread-safe tracking
-    OperatingMode modeBeforeReadOnly;  // Mode before READONLY (for restore)
 };
 
 class ControlSystem {
@@ -148,18 +142,6 @@ public:
      * @param mode New OperatingMode
      */
     static void setMode(OperatingMode mode);
-
-    /**
-     * Check if feature is enabled
-     * @return true if feature enabled
-     */
-    static bool isFeatureEnabled();
-
-    /**
-     * Set feature enabled/disabled
-     * @param enabled true to enable, false to disable
-     */
-    static void setFeatureEnabled(bool enabled);
 
 private:
     // Unified state structure (single source of truth) - NEW

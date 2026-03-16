@@ -302,8 +302,8 @@ void NetworkManager::processCommand(const char* payload) {
             ControlSystem::setMode(MODE_AUTO);
         } else if (strcmp(mode, "manual") == 0) {
             ControlSystem::setMode(MODE_MANUAL);
-        } else if (strcmp(mode, "off") == 0) {
-            ControlSystem::enablePTC(false);  // RENAMED from enableHeater
+        } else if (strcmp(mode, "readonly") == 0) {
+            ControlSystem::setMode(MODE_READONLY);
         }
     }
 }

@@ -268,10 +268,6 @@ enum OperatingMode {
 #define MODE_NAME_MANUAL            "MANUAL"
 #define MODE_NAME_READONLY          "READ"
 
-// Feature toggle names
-#define MODE_NAME_FEATURE_OFF        "OFF"
-#define MODE_NAME_FEATURE_ON         "ON"
-
 // ============================================================================
 // INPUT EVENTS
 // ============================================================================

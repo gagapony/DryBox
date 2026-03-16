@@ -77,14 +77,8 @@ void processInputEvent(InputEvent event) {
             break;
 
         case INPUT_MODE_PRESS:
-            // Feature OFF 时在 READONLY 和其他模式切换（v2.2: LOCK removed）
-            if (!ControlSystem::isFeatureEnabled()) {
-                // Feature OFF: toggle between READONLY and AUTO
-                OperatingMode newMode = (currentMode == MODE_READONLY) ?
-                                     MODE_AUTO : MODE_READONLY;
-                ControlSystem::setMode(newMode);
-            } else {
-                // 正常循环：AUTO → MANUAL → READONLY → AUTO (v2.2: LOCK removed)
+            // Short press: cycle modes (AUTO → MANUAL → READONLY → AUTO)
+            {
                 OperatingMode newMode = (OperatingMode)((currentMode + 1) % NUM_MODES);
                 ControlSystem::setMode(newMode);
             }
@@ -97,12 +91,8 @@ void processInputEvent(InputEvent event) {
             break;
 
         case INPUT_MODE_LONG_PRESS:
-            // 切换功能开关
-            {
-                bool current = ControlSystem::isFeatureEnabled();
-                ControlSystem::setFeatureEnabled(!current);
-                log("Feature toggled to %s", ControlSystem::isFeatureEnabled() ? "ON" : "OFF");
-            }
+            // Reserved for future features
+            log("MODE button long press (reserved for future features)");
             break;
 
         case INPUT_NONE:

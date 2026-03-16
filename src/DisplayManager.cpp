@@ -43,8 +43,9 @@ void DisplayManager::update(const SystemState& state, const char* mode) {
     if (state.mode == MODE_READONLY) {
         // READONLY layout
         snprintf(line2, sizeof(line2), "--- READ ONLY ---");
-        snprintf(line3, sizeof(line3), "Feature: %s",
-                 state.featureEnabled ? "ON" : "OFF");
+        snprintf(line3, sizeof(line3), "PTC: %s  Fan: %s",
+                 (state.ptcPWM > 0) ? "ON" : "OFF",
+                 (state.fanPWM > 0) ? "ON" : "OFF");
     } else {
         // Normal layout (UPDATED - v2.0: shows target humidity and PTC PWM)
         snprintf(line2, sizeof(line2), "Target: %.0f%%RH PTC: %d%%",

@@ -23,10 +23,8 @@ SystemState ControlSystem::state = {
     .ptcPWM = 0,
     .ptcEnabled = false,
     .fanPWM = 0,
-    .featureEnabled = true,
     .wifiConnected = false,
-    .mqttConnected = false,
-    .modeBeforeReadOnly = MODE_AUTO  // FIX: Added for thread-safe tracking
+    .mqttConnected = false
 };
 
 // PID controllers (UPDATED - v2.0)
@@ -41,10 +39,6 @@ bool ControlSystem::softStartActive = false;
 
 // Mutex for thread-safe state access - FIX: Added concurrent access protection
 portMUX_TYPE ControlSystem::stateMutex = portMUX_INITIALIZER_UNLOCKED;
-
-// REMOVED: coolDownStartTime, coolDownActive, wasHeating (cooldown logic removed)
-// REMOVED: manualHeaterPWM, heaterPWM, fanPWM, targetTemp, heaterEnabled, mode, featureEnabled
-//          (now in SystemState)
 
 // ============================================================================
 // PUBLIC METHODS
@@ -71,10 +65,8 @@ void ControlSystem::init() {
     state.ptcPWM = 0;
     state.ptcEnabled = false;
     state.fanPWM = 0;
-    state.featureEnabled = true;
     state.wifiConnected = false;
     state.mqttConnected = false;
-    state.modeBeforeReadOnly = MODE_AUTO;  // FIX: Added for thread-safe tracking
 
     // Reset soft start
     softStartActive = false;
@@ -309,65 +301,6 @@ void ControlSystem::setMode(OperatingMode newMode) {
     portEXIT_CRITICAL(&stateMutex);
 }
 
-/**
- * @brief Check if feature is enabled
- * @return true if feature enabled
- */
-bool ControlSystem::isFeatureEnabled() {
-    portENTER_CRITICAL(&stateMutex);
-    bool enabled = state.featureEnabled;
-    portEXIT_CRITICAL(&stateMutex);
-    return enabled;
-}
-
-/**
- * @brief Set feature enabled/disabled - v2.2 simplified (LOCK removed)
- * @param enabled true to enable, false to disable
- */
-void ControlSystem::setFeatureEnabled(bool enabled) {
-    portENTER_CRITICAL(&stateMutex);
-
-    state.featureEnabled = enabled;
-
-    if (enabled) {
-        // Feature ON: restore previous mode (if currently READONLY)
-        if (state.mode == MODE_READONLY) {
-            // FIX: Inline mode switch logic to avoid nested locks
-            state.mode = state.modeBeforeReadOnly;
-
-            // Handle mode transition logic (inlined from setMode)
-            switch (state.mode) {
-                case MODE_READONLY:
-                    state.ptcEnabled = false;
-                    softStartActive = false;
-                    break;
-
-                case MODE_AUTO:
-                case MODE_MANUAL:
-                    // Normal modes: no special reset needed
-                    break;
-
-                default:
-                    // Unknown mode: safe default - disable PTC
-                    state.ptcEnabled = false;
-                    softStartActive = false;
-                    break;
-            }
-        }
-    } else {
-        // Feature OFF: save current mode, force READONLY
-        state.modeBeforeReadOnly = state.mode;
-        // FIX: Inline mode switch logic to avoid nested locks
-        state.mode = MODE_READONLY;
-
-        // Handle mode transition logic (inlined from setMode)
-        state.ptcEnabled = false;
-        softStartActive = false;
-    }
-
-    portEXIT_CRITICAL(&stateMutex);
-}
-
 // ============================================================================
 // PRIVATE METHODS
 // ============================================================================
@@ -383,37 +316,31 @@ uint8_t ControlSystem::computePTCPWM(const SystemState& state) {
     switch (state.mode) {
         case MODE_AUTO:
             // v2.2: Temperature-based PID control with humidity threshold
-            // Note: state.ptcEnabled is NOT modified here (pure function)
-            if (state.featureEnabled) {
-                if (state.currentHumidity > state.targetHumidity) {
-                    // Humidity above threshold: control to targetTemp
-                    float tempError = state.targetTemp - state.currentTemp;
-                    if (softStartActive) {
-                        // Soft start: linear ramp from 0 to PID output
-                        unsigned long elapsed = millis() - softStartTime;
-                        if (elapsed >= SOFT_START_DURATION_MS) {
-                            softStartActive = false;
-                            desiredPTCPWM = (uint8_t)ptcPID.compute(tempError, 0);
-                        } else {
-                            desiredPTCPWM = (uint8_t)((elapsed * PERCENT_MAX) / SOFT_START_DURATION_MS);
-                        }
-                    } else {
-                        // Normal PID control based on temperature
+            if (state.currentHumidity > state.targetHumidity) {
+                // Humidity above threshold: control to targetTemp
+                float tempError = state.targetTemp - state.currentTemp;
+                if (softStartActive) {
+                    // Soft start: linear ramp from 0 to PID output
+                    unsigned long elapsed = millis() - softStartTime;
+                    if (elapsed >= SOFT_START_DURATION_MS) {
+                        softStartActive = false;
                         desiredPTCPWM = (uint8_t)ptcPID.compute(tempError, 0);
+                    } else {
+                        desiredPTCPWM = (uint8_t)((elapsed * PERCENT_MAX) / SOFT_START_DURATION_MS);
                     }
                 } else {
-                    // Humidity below threshold: PTC off
-                    desiredPTCPWM = 0;
+                    // Normal PID control based on temperature
+                    desiredPTCPWM = (uint8_t)ptcPID.compute(tempError, 0);
                 }
             } else {
-                // Feature disabled: PTC off
+                // Humidity below threshold: PTC off
                 desiredPTCPWM = 0;
             }
             break;
 
         case MODE_MANUAL:
             // ON/OFF control (based on ptcEnabled flag)
-            if (state.featureEnabled && state.ptcEnabled) {
+            if (state.ptcEnabled) {
                 desiredPTCPWM = PERCENT_MAX;  // 100% when ON
             } else {
                 desiredPTCPWM = 0;  // OFF
