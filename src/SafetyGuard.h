@@ -15,11 +15,12 @@ public:
     static void init();
 
     /**
-     * Check safety conditions (call periodically from control task) - UPDATED - v2.0
-     * @param state Reference to SystemState (for PTC PWM tracking)
+     * Check safety conditions (call periodically from control task) - v2.1
+     * @param temp Current temperature reading
+     * @param humidity Current humidity reading
      * @param sensorOK True if sensor read was successful
      */
-    static void check(const SystemState& state, bool sensorOK);
+    static void check(float temp, float humidity, bool sensorOK);
 
     /**
      * Get last safety event
@@ -70,6 +71,7 @@ private:
     static float tempAtHeatingStart;
     static OperatingMode modeBeforeLock;
     static int stableReads;  // Counter for consecutive stable reads for auto-unlock
+    static bool overtempActive;  // FIX: Track overtemp state for hysteresis
 
     /**
      * Trigger safety lock

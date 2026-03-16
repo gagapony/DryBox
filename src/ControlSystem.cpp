@@ -39,6 +39,9 @@ PIDController ControlSystem::fanPID(FAN_PID_KP, FAN_PID_KI, FAN_PID_KD,
 unsigned long ControlSystem::softStartTime = 0;
 bool ControlSystem::softStartActive = false;
 
+// Mutex for thread-safe state access - FIX: Added concurrent access protection
+portMUX_TYPE ControlSystem::stateMutex = portMUX_INITIALIZER_UNLOCKED;
+
 // REMOVED: coolDownStartTime, coolDownActive, wasHeating (cooldown logic removed)
 // REMOVED: manualHeaterPWM, heaterPWM, fanPWM, targetTemp, heaterEnabled, mode, featureEnabled
 //          (now in SystemState)
@@ -51,6 +54,9 @@ bool ControlSystem::softStartActive = false;
  * @brief Initialize the control system
  */
 void ControlSystem::init() {
+    // FIX: Lock state for initialization
+    portENTER_CRITICAL(&stateMutex);
+
     // Reset PID controllers
     ptcPID.reset();
     fanPID.reset();
@@ -73,39 +79,105 @@ void ControlSystem::init() {
     // Reset soft start
     softStartActive = false;
 
+    // FIX: Unlock state after initialization
+    portEXIT_CRITICAL(&stateMutex);
+
     // REMOVED: cooldown state initialization
 }
 
 /**
- * @brief Update control system based on current state (NEW - v2.0)
- * @param state Reference to unified SystemState structure
+ * @brief Run control cycle (periodic task) - v2.1
+ * Reads internal state, computes control outputs, writes back atomically
  */
-void ControlSystem::update(SystemState& state) {
-    // PTC control logic (mode-based, humidity PID)
-    updatePTCControl(state);
+void ControlSystem::runControlCycle() {
+    // 1. Copy current state to local (lock held briefly)
+    portENTER_CRITICAL(&stateMutex);
+    SystemState localState = state;
+    portEXIT_CRITICAL(&stateMutex);
 
-    // Fan control logic (safety interlocks + temperature threshold PID)
-    updateFanControl(state);
+    // 2. Compute control outputs (no lock needed)
+    uint8_t desiredPTCPWM = computePTCPWM(localState);
+    uint8_t desiredFanPWM = computeFanPWM(localState);
 
-    // Apply PWM outputs (from SystemState)
+    // 3. Write back atomically (lock held briefly)
+    portENTER_CRITICAL(&stateMutex);
+    state.ptcPWM = desiredPTCPWM;
+    state.fanPWM = desiredFanPWM;
+    portEXIT_CRITICAL(&stateMutex);
+
+    // 4. Apply PWM outputs (outside critical section)
     PWMDriver::setPTCPWM(state.ptcPWM);
     PWMDriver::setFanPWM(state.fanPWM);
 }
 
 /**
- * @brief Get current system state (read-only reference) - NEW
- * @return Reference to SystemState
+ * @brief Get current system state snapshot (copy-based, thread-safe) - v2.1
+ * @return Copy of SystemState
  */
-const SystemState& ControlSystem::getState() {
-    return state;
+SystemState ControlSystem::getState() const {
+    portENTER_CRITICAL(&stateMutex);
+    SystemState copy = state;
+    portEXIT_CRITICAL(&stateMutex);
+    return copy;
+}
+
+/**
+ * @brief Update sensor readings (atomic operation) - v2.1
+ * @param temp Temperature reading
+ * @param humidity Humidity reading
+ */
+void ControlSystem::updateSensorReadings(float temp, float humidity) {
+    portENTER_CRITICAL(&stateMutex);
+    state.currentTemp = temp;
+    state.currentHumidity = humidity;
+    portEXIT_CRITICAL(&stateMutex);
+}
+
+/**
+ * @brief Update safety state (atomic operation) - v2.1
+ * @param event Last safety event
+ * @param locked Safety lock status
+ */
+void ControlSystem::updateSafetyState(SafetyEvent event, bool locked) {
+    portENTER_CRITICAL(&stateMutex);
+    state.lastSafetyEvent = event;
+    state.safetyLocked = locked;
+    portEXIT_CRITICAL(&stateMutex);
+}
+
+/**
+ * @brief Update network state (atomic operation) - v2.1
+ * @param wifi WiFi connection status
+ * @param mqtt MQTT connection status
+ */
+void ControlSystem::updateNetworkState(bool wifi, bool mqtt) {
+    portENTER_CRITICAL(&stateMutex);
+    state.wifiConnected = wifi;
+    state.mqttConnected = mqtt;
+    portEXIT_CRITICAL(&stateMutex);
+}
+
+/**
+ * @brief Get current sensor readings (thread-safe) - v2.1
+ * @param temp Output temperature
+ * @param humidity Output humidity
+ */
+void ControlSystem::getSensorReadings(float& temp, float& humidity) const {
+    portENTER_CRITICAL(&stateMutex);
+    temp = state.currentTemp;
+    humidity = state.currentHumidity;
+    portEXIT_CRITICAL(&stateMutex);
 }
 
 /**
  * @brief Get target humidity - RENAMED from getTargetTemp
  * @return Target humidity in %RH
  */
-float ControlSystem::getTargetHumidity() {
-    return state.targetHumidity;
+float ControlSystem::getTargetHumidity() const {
+    portENTER_CRITICAL(&stateMutex);
+    float value = state.targetHumidity;
+    portEXIT_CRITICAL(&stateMutex);
+    return value;
 }
 
 /**
@@ -113,23 +185,32 @@ float ControlSystem::getTargetHumidity() {
  * @param humidityPct Target humidity in %RH
  */
 void ControlSystem::setTargetHumidity(float humidityPct) {
+    // FIX: Lock state for write access
+    portENTER_CRITICAL(&stateMutex);
     state.targetHumidity = clampTargetHumidity(humidityPct);
+    portEXIT_CRITICAL(&stateMutex);
 }
 
 /**
  * @brief Get current PTC PWM percentage - RENAMED from getHeaterPWM
  * @return PTC PWM (0-100)
  */
-uint8_t ControlSystem::getPTCPWM() {
-    return state.ptcPWM;
+uint8_t ControlSystem::getPTCPWM() const {
+    portENTER_CRITICAL(&stateMutex);
+    uint8_t value = state.ptcPWM;
+    portEXIT_CRITICAL(&stateMutex);
+    return value;
 }
 
 /**
  * @brief Get current fan PWM percentage
  * @return Fan PWM (0-100)
  */
-uint8_t ControlSystem::getFanPWM() {
-    return state.fanPWM;
+uint8_t ControlSystem::getFanPWM() const {
+    portENTER_CRITICAL(&stateMutex);
+    uint8_t value = state.fanPWM;
+    portEXIT_CRITICAL(&stateMutex);
+    return value;
 }
 
 /**
@@ -137,15 +218,21 @@ uint8_t ControlSystem::getFanPWM() {
  * @param enable true to enable, false to disable
  */
 void ControlSystem::enablePTC(bool enable) {
+    // FIX: Lock state for write access
+    portENTER_CRITICAL(&stateMutex);
     state.ptcEnabled = enable;
+    portEXIT_CRITICAL(&stateMutex);
 }
 
 /**
  * @brief Check if PTC heater is enabled - RENAMED from isHeaterEnabled
  * @return true if enabled, false otherwise
  */
-bool ControlSystem::isPTCEnabled() {
-    return state.ptcEnabled;
+bool ControlSystem::isPTCEnabled() const {
+    portENTER_CRITICAL(&stateMutex);
+    bool value = state.ptcEnabled;
+    portEXIT_CRITICAL(&stateMutex);
+    return value;
 }
 
 /**
@@ -161,7 +248,7 @@ void ControlSystem::startSoftStart() {
  * @brief Check if soft-start is active
  * @return true if soft-start in progress
  */
-bool ControlSystem::isSoftStartActive() {
+bool ControlSystem::isSoftStartActive() const {
     return softStartActive;
 }
 
@@ -169,8 +256,11 @@ bool ControlSystem::isSoftStartActive() {
  * @brief Get current operating mode
  * @return Current OperatingMode
  */
-OperatingMode ControlSystem::getMode() {
-    return state.mode;
+OperatingMode ControlSystem::getMode() const {
+    portENTER_CRITICAL(&stateMutex);
+    OperatingMode mode = state.mode;
+    portEXIT_CRITICAL(&stateMutex);
+    return mode;
 }
 
 /**
@@ -178,6 +268,9 @@ OperatingMode ControlSystem::getMode() {
  * @param newMode New OperatingMode
  */
 void ControlSystem::setMode(OperatingMode newMode) {
+    // FIX: Lock state for write access
+    portENTER_CRITICAL(&stateMutex);
+
     // Handle mode transition logic
     switch (newMode) {
         case MODE_LOCK:
@@ -209,14 +302,20 @@ void ControlSystem::setMode(OperatingMode newMode) {
 
     // Update mode
     state.mode = newMode;
+
+    // FIX: Unlock state after modification
+    portEXIT_CRITICAL(&stateMutex);
 }
 
 /**
  * @brief Check if feature is enabled
  * @return true if feature enabled
  */
-bool ControlSystem::isFeatureEnabled() {
-    return state.featureEnabled;
+bool ControlSystem::isFeatureEnabled() const {
+    portENTER_CRITICAL(&stateMutex);
+    bool enabled = state.featureEnabled;
+    portEXIT_CRITICAL(&stateMutex);
+    return enabled;
 }
 
 /**
@@ -224,21 +323,33 @@ bool ControlSystem::isFeatureEnabled() {
  * @param enabled true to enable, false to disable
  */
 void ControlSystem::setFeatureEnabled(bool enabled) {
+    // FIX: Lock state for write access
+    portENTER_CRITICAL(&stateMutex);
+
     state.featureEnabled = enabled;
     static OperatingMode modeBeforeReadOnly = MODE_AUTO;  // Local static for tracking
 
     if (enabled) {
         // Feature ON: restore previous mode (if currently READONLY)
         if (state.mode == MODE_READONLY) {
+            // Unlock before calling setMode (which also locks)
+            portEXIT_CRITICAL(&stateMutex);
             setMode(modeBeforeReadOnly);
+            portENTER_CRITICAL(&stateMutex);
         }
     } else {
         // Feature OFF: save current mode, force READONLY (unless LOCK)
         modeBeforeReadOnly = state.mode;
         if (state.mode != MODE_LOCK) {
+            // Unlock before calling setMode (which also locks)
+            portEXIT_CRITICAL(&stateMutex);
             setMode(MODE_READONLY);
+            portENTER_CRITICAL(&stateMutex);
         }
     }
+
+    // FIX: Unlock state after modification
+    portEXIT_CRITICAL(&stateMutex);
 }
 
 // ============================================================================
@@ -246,10 +357,11 @@ void ControlSystem::setFeatureEnabled(bool enabled) {
 // ============================================================================
 
 /**
- * @brief PTC control logic (mode-based, humidity PID) - NEW - v2.0
+ * @brief Compute PTC PWM output from state (pure function, no side effects) - v2.1
  * @param state Reference to SystemState
+ * @return Desired PTC PWM (0-100)
  */
-void ControlSystem::updatePTCControl(SystemState& state) {
+uint8_t ControlSystem::computePTCPWM(const SystemState& state) {
     uint8_t desiredPTCPWM = 0;
 
     switch (state.mode) {
@@ -306,19 +418,19 @@ void ControlSystem::updatePTCControl(SystemState& state) {
             break;
     }
 
-    // Update SystemState directly (single source of truth)
-    state.ptcPWM = desiredPTCPWM;
+    return desiredPTCPWM;
 }
 
 /**
- * @brief Fan control logic (safety interlocks + temperature threshold PID) - NEW - v2.0
+ * @brief Compute fan PWM output from state (pure function, no side effects) - v2.1
  * @param state Reference to SystemState
+ * @return Desired fan PWM (0-100)
  */
-void ControlSystem::updateFanControl(SystemState& state) {
+uint8_t ControlSystem::computeFanPWM(const SystemState& state) {
     uint8_t desiredFanPWM = 0;
 
     // ====================================================================
-    // SAFETY CHECK 1: Temperature threshold interlock (NEW - v2.0)
+    // SAFETY CHECK 1: Temperature threshold interlock (v2.0)
     // ====================================================================
     if (state.currentTemp > state.tempThreshold) {
         // Fan must run when temperature > threshold
@@ -348,8 +460,7 @@ void ControlSystem::updateFanControl(SystemState& state) {
         desiredFanPWM = 0;
     }
 
-    // Update SystemState directly (single source of truth)
-    state.fanPWM = desiredFanPWM;
+    return desiredFanPWM;
 }
 
 /**

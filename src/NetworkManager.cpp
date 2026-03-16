@@ -86,6 +86,7 @@ void NetworkManager::updateWiFi() {
         return;
     }
 
+    // FIX: Use unsigned arithmetic - handles millis() overflow correctly
     unsigned long now = millis();
     if (now - lastWiFiReconnectAttempt >= WIFI_RECONNECT_INTERVAL_MS) {
         lastWiFiReconnectAttempt = now;
@@ -129,6 +130,7 @@ void NetworkManager::updateMQTT() {
     mqttClient.loop();
 
     // Heartbeat publish every 60 seconds
+    // FIX: Use unsigned arithmetic - handles millis() overflow correctly
     unsigned long now = millis();
     if (now - lastHeartbeatPublish >= TASK_PERIOD_HEARTBEAT_MS) {
         lastHeartbeatPublish = now;

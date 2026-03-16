@@ -28,9 +28,10 @@ float PIDController::compute(float setpoint, float input) {
         return 0.0f;
     }
 
-    // Avoid division by zero
+    // FIX: Complete division by zero protection
+    // MS_TO_SEC = 1000.0f (never zero), but deltaTime can be zero if now == lastTime
     if (deltaTime <= 0.0f) {
-        deltaTime = PTC_PID_MIN_TIME_DELTA;
+        deltaTime = PTC_PID_MIN_TIME_DELTA;  // Use minimum time delta to avoid div/0
     }
 
     // Calculate error
@@ -44,6 +45,7 @@ float PIDController::compute(float setpoint, float input) {
     integral = clamp(integral);
 
     // Derivative term (on measurement to avoid derivative kick)
+    // FIX: deltaTime is now guaranteed > 0.0f due to check above
     float dInput = (input - lastInput) / deltaTime;
     float D = -kd * dInput;
 

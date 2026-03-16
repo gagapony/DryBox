@@ -125,7 +125,7 @@ void processInputEvent(InputEvent event) {
 // ============================================================================
 
 /**
- * @brief Control task - runs every 100ms (UPDATED - v2.0)
+ * @brief Control task - runs every 100ms (UPDATED - v2.1)
  */
 void taskControl(void* pvParameters) {
     // Initialize watchdog for this task
@@ -135,52 +135,48 @@ void taskControl(void* pvParameters) {
 
     log("Task Control started");
 
-    // REMOVED: wasHeating variable (cooldown logic removed, replaced by temperature threshold)
-
-    // Get reference to unified SystemState
-    SystemState& state = const_cast<SystemState&>(ControlSystem::getState());
-
     for (;;) {
-        // Read sensor
-        bool sensorOK = SHT30Driver::readTemperatureHumidity(
-            state.currentTemp,
-            state.currentHumidity
-        );
+        // 1. Read sensor (local variables)
+        float temp, humidity;
+        bool sensorOK = SHT30Driver::readTemperatureHumidity(temp, humidity);
 
-        // Check safety
-        SafetyGuard::check(state, sensorOK);
-        state.lastSafetyEvent = SafetyGuard::getLastEvent();
-        state.safetyLocked = SafetyGuard::isLocked();
+        // 2. Update sensor readings atomically
+        ControlSystem::updateSensorReadings(temp, humidity);
 
-        if (SafetyGuard::isLocked()) {
+        // 3. Check safety (updated signature - v2.1)
+        SafetyGuard::check(temp, humidity, sensorOK);
+        SafetyEvent lastEvent = SafetyGuard::getLastEvent();
+        bool safetyLocked = SafetyGuard::isLocked();
+
+        if (safetyLocked) {
             ControlSystem::enablePTC(false);
             PWMDriver::setPTCPWM(0);
-            log("Safety lock active: %s", SafetyGuard::getEventName(state.lastSafetyEvent));
+            log("Safety lock active: %s", SafetyGuard::getEventName(lastEvent));
         }
 
-        // Handle input
+        // 4. Update safety state atomically
+        ControlSystem::updateSafetyState(lastEvent, safetyLocked);
+
+        // 5. Handle input
         InputEvent inputEvent = InputHandler::getEvent();
         if (inputEvent != INPUT_NONE) {
             processInputEvent(inputEvent);
             InputHandler::clearEvent();
         }
 
-        // Control system update (uses unified SystemState) - UPDATED signature
-        ControlSystem::update(state);
+        // 6. Run control cycle (internal state, no parameters - v2.1)
+        ControlSystem::runControlCycle();
 
-        // REMOVED: wasHeating logic and SafetyGuard::notifyHeatingStart/Stop
-        // Cooldown logic removed - fan now controlled by temperature threshold
-
-        // Feed watchdog
+        // 7. Feed watchdog
         esp_task_wdt_reset();
 
-        // Wait for next period
+        // 8. Wait for next period
         vTaskDelayUntil(&lastWakeTime, pdMS_TO_TICKS(TASK_PERIOD_CONTROL_MS));
     }
 }
 
 /**
- * @brief Network task - runs asynchronously (UPDATED - v2.0)
+ * @brief Network task - runs asynchronously (UPDATED - v2.1)
  */
 void taskNetwork(void* pvParameters) {
     // Initialize watchdog for this task
@@ -188,35 +184,38 @@ void taskNetwork(void* pvParameters) {
 
     log("Task Network started");
 
-    // Get reference to unified SystemState
-    SystemState& state = const_cast<SystemState&>(ControlSystem::getState());
+    static unsigned long lastStatePublish = 0;
 
     for (;;) {
+        // 1. Update network manager
         NetworkManager::update();
 
-        // Update network state in SystemState
-        state.wifiConnected = NetworkManager::isConnected();
-        state.mqttConnected = NetworkManager::isMQTTConnected();
+        // 2. Get network state
+        bool wifiConnected = NetworkManager::isConnected();
+        bool mqttConnected = NetworkManager::isMQTTConnected();
 
-        // Publish state if changed or on heartbeat
-        static unsigned long lastStatePublish = 0;
+        // 3. Update network state atomically
+        ControlSystem::updateNetworkState(wifiConnected, mqttConnected);
+
+        // 4. Publish state if needed
         unsigned long now = millis();
-
         if (now - lastStatePublish >= TASK_PERIOD_REPORT_MS) {
+            // Get safe copy
+            SystemState state = ControlSystem::getState();
             NetworkManager::publishState(state);
             lastStatePublish = now;
         }
 
-        // Feed watchdog
+        // 5. Feed watchdog
         esp_task_wdt_reset();
 
-        // Small delay to prevent CPU hogging
+        // 6. Small delay to prevent CPU hogging
         vTaskDelay(pdMS_TO_TICKS(DELAY_100_MS));
     }
 }
 
 /**
- * @brief Display task - runs every 500ms (UPDATED - v2.0)
+ * @brief Display task - runs every 500ms (UPDATED - v2.1)
  */
 void taskDisplay(void* pvParameters) {
     // Initialize watchdog for this task
@@ -226,11 +225,11 @@ void taskDisplay(void* pvParameters) {
 
     log("Task Display started");
 
-    // Get reference to unified SystemState
-    SystemState& state = const_cast<SystemState&>(ControlSystem::getState());
-
     for (;;) {
-        // Get mode name
+        // 1. Get safe snapshot
+        SystemState state = ControlSystem::getState();
+
+        // 2. Get mode name
         const char* modeName;
         switch (state.mode) {
             case MODE_AUTO:
@@ -249,12 +248,13 @@ void taskDisplay(void* pvParameters) {
                 modeName = "UNKNOWN";
         }
 
+        // 3. Update display (using snapshot)
         DisplayManager::update(state, modeName);
 
-        // Feed watchdog
+        // 4. Feed watchdog
         esp_task_wdt_reset();
 
-        // Wait for next period
+        // 5. Wait for next period
         vTaskDelayUntil(&lastWakeTime, pdMS_TO_TICKS(TASK_PERIOD_DISPLAY_MS));
     }
 }

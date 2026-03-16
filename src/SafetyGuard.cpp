@@ -40,17 +40,20 @@ void SafetyGuard::init() {
     tempAtHeatingStart = 0.0f;
     modeBeforeLock = MODE_AUTO;
     stableReads = 0;
+    overtempActive = false;  // FIX: Initialize overtemp state
 }
 
 /**
- * @brief Perform all safety checks (UPDATED - v2.0)
+ * @brief Perform all safety checks - v2.1
+ * @param temp Current temperature reading
+ * @param humidity Current humidity reading
+ * @param sensorOK True if sensor read was successful
  */
-void SafetyGuard::check(const SystemState& state, bool sensorOK) {
-    float currentTemp = state.currentTemp;
-    float humidity = state.currentHumidity;
-
-    // Track heating state from SystemState (v2.0 - removed external notifyHeatingStart/Stop)
-    bool isHeating = (state.ptcPWM > 0);
+void SafetyGuard::check(float temp, float humidity, bool sensorOK) {
+    float currentTemp = temp;
+    // Track heating state from ControlSystem (v2.1 - removed SystemState parameter)
+    uint8_t ptcPWM = ControlSystem::getPTCPWM();
+    bool isHeating = (ptcPWM > 0);
     static bool wasHeating = false;
 
     if (isHeating && !wasHeating) {
@@ -88,6 +91,7 @@ void SafetyGuard::check(const SystemState& state, bool sensorOK) {
         }
 
         // Recovery attempt logic
+        // FIX: Use unsigned arithmetic - handles millis() overflow correctly
         unsigned long now = millis();
         if (now - lastRecoveryAttempt >= SENSOR_RECOVERY_INTERVAL_MS) {
             lastRecoveryAttempt = now;
@@ -99,15 +103,26 @@ void SafetyGuard::check(const SystemState& state, bool sensorOK) {
         sensorFailureCount = 0;
     }
 
-    // Check overtemp
-    if (currentTemp > TEMP_CRITICAL_C) {
+    // FIX: Check overtemp with hysteresis to prevent rapid toggling
+    // Trigger at > 75°C, but only clear overtempActive at < 74.9°C (with 0.1°C margin)
+    float overtempTrigger = TEMP_CRITICAL_C;  // 75.0°C
+    float overtempClear = TEMP_CRITICAL_C - TEMP_CRITICAL_MARGIN_C;  // 74.9°C
+
+    if (currentTemp > overtempTrigger && !overtempActive) {
+        // Temperature crossed above threshold - trigger lock
+        overtempActive = true;
         triggerLock(SAFETY_OVERTEMP);
         return;
+    } else if (currentTemp < overtempClear && overtempActive) {
+        // Temperature dropped below clear threshold - clear overtemp flag
+        overtempActive = false;
+        // Note: Lock remains active until manually reset (safety design)
     }
 
     // Check temp rise (only if heating and not locked)
     // Note: heatingStartTime is reset when heating stops to prevent false locks during cooling
     if (heatingStartTime > 0 && !locked) {
+        // FIX: Use unsigned arithmetic - handles millis() overflow correctly
         unsigned long elapsed = millis() - heatingStartTime;
         if (elapsed >= TEMP_RISE_TEST_DURATION_MS) {
             float rise = currentTemp - tempAtHeatingStart;
@@ -172,6 +187,7 @@ void SafetyGuard::resetLock() {
     lastEvent = SAFETY_NONE;
     sensorFailureCount = 0;
     outOfRangeCount = 0;
+    overtempActive = false;  // FIX: Clear overtemp flag on reset
     // Restore previous mode
     ControlSystem::setMode(modeBeforeLock);
 }

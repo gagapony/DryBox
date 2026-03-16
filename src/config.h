@@ -162,10 +162,10 @@
 // ============================================================================
 
 #define JSON_BUFFER_SIZE_STATE       512
-#define JSON_BUFFER_SIZE_ATTRIBUTES  256
-#define JSON_BUFFER_SIZE_COMMAND     256
+#define JSON_BUFFER_SIZE_ATTRIBUTES  512   // FIX: Increased from 256 to 512 for safety margin
+#define JSON_BUFFER_SIZE_COMMAND     512   // FIX: Increased from 256 to 512 for safety margin
 #define JSON_BUFFER_SIZE_DISCOVERY   1024
-#define JSON_BUFFER_SIZE_CMD         128  // Topic buffer size
+#define JSON_BUFFER_SIZE_CMD         128   // Topic buffer size
 
 // ============================================================================
 // PERCENTAGE CONSTANTS

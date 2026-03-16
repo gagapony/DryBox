@@ -46,22 +46,50 @@ public:
     static void init();
 
     /**
-     * Update control system (call periodically from task)
-     * @param state Reference to unified SystemState structure - NEW
+     * Run control cycle (call periodically from task)
+     * Reads internal state, computes control outputs, writes back atomically
      */
-    static void update(SystemState& state);
+    static void runControlCycle();
 
     /**
-     * Get current system state (read-only reference)
-     * @return Reference to SystemState - NEW
+     * Get current system state snapshot (copy-based, thread-safe)
+     * @return Copy of SystemState
      */
-    static const SystemState& getState();
+    static SystemState getState() const;
+
+    /**
+     * Update sensor readings (atomic operation)
+     * @param temp Temperature reading
+     * @param humidity Humidity reading
+     */
+    static void updateSensorReadings(float temp, float humidity);
+
+    /**
+     * Update safety state (atomic operation)
+     * @param event Last safety event
+     * @param locked Safety lock status
+     */
+    static void updateSafetyState(SafetyEvent event, bool locked);
+
+    /**
+     * Update network state (atomic operation)
+     * @param wifi WiFi connection status
+     * @param mqtt MQTT connection status
+     */
+    static void updateNetworkState(bool wifi, bool mqtt);
+
+    /**
+     * Get current sensor readings (thread-safe)
+     * @param temp Output temperature
+     * @param humidity Output humidity
+     */
+    static void getSensorReadings(float& temp, float& humidity) const;
 
     /**
      * Get target humidity - RENAMED from getTargetTemp
      * @return Target humidity in %RH
      */
-    static float getTargetHumidity();
+    static float getTargetHumidity() const;
 
     /**
      * Set target humidity - RENAMED from setTargetTemp
@@ -73,13 +101,13 @@ public:
      * Get current PTC PWM percentage - RENAMED from getHeaterPWM
      * @return PTC PWM (0-100)
      */
-    static uint8_t getPTCPWM();
+    static uint8_t getPTCPWM() const;
 
     /**
      * Get current fan PWM percentage
      * @return Fan PWM (0-100)
      */
-    static uint8_t getFanPWM();
+    static uint8_t getFanPWM() const;
 
     /**
      * Enable or disable PTC heater - RENAMED from enableHeater
@@ -91,7 +119,7 @@ public:
      * Check if PTC heater is enabled - RENAMED from isHeaterEnabled
      * @return true if enabled, false otherwise
      */
-    static bool isPTCEnabled();
+    static bool isPTCEnabled() const;
 
     /**
      * Start soft-start sequence
@@ -102,13 +130,13 @@ public:
      * Check if soft-start is active
      * @return true if soft-start in progress
      */
-    static bool isSoftStartActive();
+    static bool isSoftStartActive() const;
 
     /**
      * Get current operating mode
      * @return Current OperatingMode
      */
-    static OperatingMode getMode();
+    static OperatingMode getMode() const;
 
     /**
      * Set operating mode
@@ -120,7 +148,7 @@ public:
      * Check if feature is enabled
      * @return true if feature enabled
      */
-    static bool isFeatureEnabled();
+    static bool isFeatureEnabled() const;
 
     /**
      * Set feature enabled/disabled
@@ -131,6 +159,9 @@ public:
 private:
     // Unified state structure (single source of truth) - NEW
     static SystemState state;
+
+    // Mutex for thread-safe state access - FIX: Added concurrent access protection
+    static portMUX_TYPE stateMutex;
 
     // PID controllers - RENAMED and UPDATED
     static PIDController ptcPID;  // Humidity-based PTC PID controller (REPLACED from pid)
@@ -153,16 +184,18 @@ private:
     static float clampTargetHumidity(float humidityPct);
 
     /**
-     * PTC control logic (mode-based) - NEW - v2.0
+     * Compute PTC PWM output from state (pure function, no side effects)
      * @param state Reference to SystemState
+     * @return Desired PTC PWM (0-100)
      */
-    static void updatePTCControl(SystemState& state);
+    static uint8_t computePTCPWM(const SystemState& state);
 
     /**
-     * Fan control logic (safety interlocks + PID) - NEW - v2.0
+     * Compute fan PWM output from state (pure function, no side effects)
      * @param state Reference to SystemState
+     * @return Desired fan PWM (0-100)
      */
-    static void updateFanControl(SystemState& state);
+    static uint8_t computeFanPWM(const SystemState& state);
 };
 
 #endif // CONTROLSYSTEM_H
