@@ -20,12 +20,11 @@ public:
     static void init();
 
     /**
-     * Check safety conditions (call periodically from control task)
-     * @param currentTemp Current temperature reading
-     * @param humidity Current humidity reading
+     * Check safety conditions (call periodically from control task) - UPDATED - v2.0
+     * @param state Reference to SystemState (for PTC PWM tracking)
      * @param sensorOK True if sensor read was successful
      */
-    static void check(float currentTemp, float humidity, bool sensorOK);
+    static void check(const SystemState& state, bool sensorOK);
 
     /**
      * Get last safety event
@@ -50,17 +49,7 @@ public:
      */
     static OperatingMode getSafeMode();
 
-    /**
-     * Notify that heating has started (for temp rise test)
-     * @param currentTemp Current temperature when heating starts
-     */
-    static void notifyHeatingStart(float currentTemp);
-
-    /**
-     * Notify that heating has stopped (reset temp rise test)
-     * CRITICAL: Must be called when heater stops to avoid false lock during cooling
-     */
-    static void notifyHeatingStop();
+    // REMOVED: notifyHeatingStart/notifyHeatingStop (v2.0 - now tracked internally via state.ptcPWM)
 
     /**
      * Get safety lock time

@@ -7,7 +7,7 @@
 
 #define PIN_I2C_SDA            8
 #define PIN_I2C_SCL            9
-#define PIN_HEATER_PWM         1
+#define PIN_PTC_PWM            1      // Renamed from PIN_HEATER_PWM
 #define PIN_FAN_PWM            2
 #define PIN_BTN_UP             3
 #define PIN_BTN_DOWN           4
@@ -23,20 +23,27 @@
 // PWM SETTINGS
 // ============================================================================
 
-#define PWM_FREQ_HEATER_HZ     200
+#define PWM_FREQ_PTC_HZ        200    // Renamed from PWM_FREQ_HEATER_HZ
 #define PWM_FREQ_FAN_HZ        500
 #define PWM_RESOLUTION_BITS    8
 #define PWM_MAX_VALUE          ((1 << PWM_RESOLUTION_BITS) - 1)
 
 // ============================================================================
+// HUMIDITY CONSTANTS (NEW - v2.0)
+// ============================================================================
+
+// Target humidity range (user adjustable)
+#define HUMIDITY_MIN_PCT       30.0f  // 30%RH minimum
+#define HUMIDITY_MAX_PCT       70.0f  // 70%RH maximum
+#define HUMIDITY_DEFAULT_PCT   50.0f  // 50%RH default
+#define HUMIDITY_STEP_PCT      5.0f   // 5%RH per button press
+
+// ============================================================================
 // TEMPERATURE CONSTANTS (ALL IN °C)
 // ============================================================================
 
-// Target temperature range (user adjustable)
-#define TEMP_MIN_C             30.0f
-#define TEMP_MAX_C             75.0f
-#define TEMP_DEFAULT_C         55.0f
-#define TEMP_STEP_C            1.0f
+// Fan temperature threshold (NEW - v2.0)
+#define TEMP_THRESHOLD_C       60.0f  // Fan runs when >60°C
 
 // Safety thresholds (CRITICAL: >75°C triggers lock)
 #define TEMP_CRITICAL_C        75.0f
@@ -49,18 +56,18 @@
 #define TEMP_VALID_HUMIDITY_MAX_PCT  100.0f
 
 // ============================================================================
-// PID CONSTANTS (Heater)
+// PID CONSTANTS (PTC - Humidity Control - NEW - v2.0)
 // ============================================================================
 
-#define PID_KP                 2.0f
-#define PID_KI                 0.5f
-#define PID_KD                 1.0f
-#define PID_OUTPUT_MIN         0
-#define PID_OUTPUT_MAX         100
-#define PID_MIN_TIME_DELTA     0.001f  // Minimum time delta for PID computation (seconds)
+#define PTC_PID_KP             1.0f   // Proportional gain for PTC
+#define PTC_PID_KI             0.1f   // Integral gain for PTC
+#define PTC_PID_KD             0.0f   // Derivative gain for PTC (optional)
+#define PTC_PID_OUTPUT_MIN     0
+#define PTC_PID_OUTPUT_MAX     100
+#define PTC_PID_MIN_TIME_DELTA 0.001f // Minimum time delta for PID computation (seconds)
 
 // ============================================================================
-// FAN PID CONSTANTS (NEW)
+// FAN PID CONSTANTS (NEW - v2.0)
 // ============================================================================
 
 #define FAN_PID_KP             1.5f   // Proportional gain for fan control
@@ -70,18 +77,20 @@
 #define FAN_PID_OUTPUT_MAX     100
 
 // ============================================================================
-// SOFT START
+// SOFT START (KEPT - v2.0)
 // ============================================================================
 
 #define SOFT_START_DURATION_MS 3000
 
 // ============================================================================
-// FAN SETTINGS
+// FAN SETTINGS (UPDATED - v2.0)
 // ============================================================================
 
-#define FAN_MIN_PERCENT_WHILE_HEATING  70
-#define FAN_COOLDOWN_DURATION_MS       60000  // 60 seconds
-#define FAN_COOLDOWN_PWM_PERCENT       70
+#define FAN_MIN_PERCENT_PTC_ACTIVE      70  // Minimum when PTC is on
+#define FAN_MIN_PERCENT_TEMP_THRESHOLD  50  // Minimum when temp > threshold
+
+// REMOVED: FAN_COOLDOWN_DURATION_MS, FAN_COOLDOWN_PWM_PERCENT
+// REASON: Cooldown logic removed, replaced by temperature threshold control
 
 // ============================================================================
 // SAFETY THRESHOLDS
@@ -145,7 +154,7 @@
 #define MQTT_QOS_COMMAND             1
 #define MQTT_RECONNECT_ATTEMPT_DELAY_MS  5000
 
-// Home Assistant Discovery
+// Home Assistant Discovery (UPDATED - v2.0)
 #define HA_DISCOVERY_TOPIC_TEMPLATE  "homeassistant/climate/smart-drying-%s/config"
 
 // ============================================================================
@@ -274,5 +283,31 @@ enum OperatingMode {
 // Feature toggle names
 #define MODE_NAME_FEATURE_OFF        "OFF"
 #define MODE_NAME_FEATURE_ON         "ON"
+
+// ============================================================================
+// SAFETY EVENTS
+// ============================================================================
+
+enum SafetyEvent {
+    SAFETY_NONE = 0,
+    SAFETY_OVERTEMP,
+    SAFETY_SENSOR_FAILURE,
+    SAFETY_TEMP_RISE_FAILURE,
+    SAFETY_OUT_OF_RANGE
+};
+
+// ============================================================================
+// INPUT EVENTS
+// ============================================================================
+
+enum InputEvent {
+    INPUT_NONE = 0,
+    INPUT_UP_PRESS,
+    INPUT_DOWN_PRESS,
+    INPUT_MODE_PRESS,
+    INPUT_UP_LONG_PRESS,
+    INPUT_DOWN_LONG_PRESS,
+    INPUT_MODE_LONG_PRESS
+};
 
 #endif // CONFIG_H

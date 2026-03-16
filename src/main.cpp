@@ -1,7 +1,8 @@
 /**
  * @file main.cpp
  * @brief Main application entry point with FreeRTOS tasks
- * @date 2026-03-12
+ * @date 2026-03-16
+ * @version 2.0 - Major redesign: Unified SystemState, humidity-based control
  */
 
 #include <Arduino.h>
@@ -20,20 +21,11 @@
 #include "InputHandler.h"
 
 // ============================================================================
-// GLOBAL STATE
+// GLOBAL STATE (unified, single source of truth) - UPDATED - v2.0
 // ============================================================================
 
-struct SystemState {
-    float currentTemp = 0.0f;
-    float humidity = 0.0f;
-    float targetTemp = TEMP_DEFAULT_C;
-    uint8_t heaterPWM = 0;
-    uint8_t fanPWM = 0;
-    uint16_t fanRPM = 0;
-    bool heaterOn = false;
-    SafetyEvent safetyEvent = SAFETY_NONE;
-    InputEvent inputEvent = INPUT_NONE;
-} state;
+// REMOVED: Local SystemState struct - now use ControlSystem::getState()
+// All state is now managed by ControlSystem::state
 
 // ============================================================================
 // LOGGING INFRASTRUCTURE
@@ -58,7 +50,7 @@ void log(const char* format, ...) {
 }
 
 // ============================================================================
-// INPUT EVENT PROCESSING
+// INPUT EVENT PROCESSING (UPDATED - v2.0: Humidity adjustment)
 // ============================================================================
 
 /**
@@ -70,17 +62,17 @@ void processInputEvent(InputEvent event) {
     switch (event) {
         case INPUT_UP_PRESS:
         case INPUT_DOWN_PRESS:
-            // Disable temperature adjustment in LOCK and READONLY modes
+            // Disable humidity adjustment in LOCK and READONLY modes
             if (currentMode != MODE_LOCK && currentMode != MODE_READONLY) {
-                float currentTarget = ControlSystem::getTargetTemp();
+                float currentTarget = ControlSystem::getTargetHumidity();
                 float newTarget = (event == INPUT_UP_PRESS) ?
-                                currentTarget + TEMP_STEP_C :
-                                currentTarget - TEMP_STEP_C;
-                ControlSystem::setTargetTemp(newTarget);
+                                currentTarget + HUMIDITY_STEP_PCT :
+                                currentTarget - HUMIDITY_STEP_PCT;
+                ControlSystem::setTargetHumidity(newTarget);
                 if (event == INPUT_UP_PRESS) {
-                    log("Target temp increased to %.1f°C", newTarget);
+                    log("Target humidity increased to %.0f%%RH", newTarget);
                 } else {
-                    log("Target temp decreased to %.1f°C", newTarget);
+                    log("Target humidity decreased to %.0f%%RH", newTarget);
                 }
             }
             break;
@@ -133,7 +125,7 @@ void processInputEvent(InputEvent event) {
 // ============================================================================
 
 /**
- * @brief Control task - runs every 100ms
+ * @brief Control task - runs every 100ms (UPDATED - v2.0)
  */
 void taskControl(void* pvParameters) {
     // Initialize watchdog for this task
@@ -143,47 +135,41 @@ void taskControl(void* pvParameters) {
 
     log("Task Control started");
 
-    // CRITICAL: wasHeating MUST be declared OUTSIDE the for (;;) loop
-    // If declared inside, it will be re-initialized every iteration, breaking the heating state detection
-    bool wasHeating = false;  // Track previous heating state
+    // REMOVED: wasHeating variable (cooldown logic removed, replaced by temperature threshold)
+
+    // Get reference to unified SystemState
+    SystemState& state = const_cast<SystemState&>(ControlSystem::getState());
 
     for (;;) {
         // Read sensor
-        bool sensorOK = SHT30Driver::readTemperatureHumidity(state.currentTemp, state.humidity);
+        bool sensorOK = SHT30Driver::readTemperatureHumidity(
+            state.currentTemp,
+            state.currentHumidity
+        );
 
         // Check safety
-        SafetyGuard::check(state.currentTemp, state.humidity, sensorOK);
-        state.safetyEvent = SafetyGuard::getLastEvent();
+        SafetyGuard::check(state.currentTemp, state.currentHumidity, sensorOK);
+        state.lastSafetyEvent = SafetyGuard::getLastEvent();
+        state.safetyLocked = SafetyGuard::isLocked();
 
         if (SafetyGuard::isLocked()) {
-            ControlSystem::enableHeater(false);
-            PWMDriver::setHeaterPWM(0);
-            log("Safety lock active: %s", SafetyGuard::getEventName(state.safetyEvent));
+            ControlSystem::enablePTC(false);
+            PWMDriver::setPTCPWM(0);
+            log("Safety lock active: %s", SafetyGuard::getEventName(state.lastSafetyEvent));
         }
 
         // Handle input
-        state.inputEvent = InputHandler::getEvent();
-        if (state.inputEvent != INPUT_NONE) {
-            processInputEvent(state.inputEvent);
+        InputEvent inputEvent = InputHandler::getEvent();
+        if (inputEvent != INPUT_NONE) {
+            processInputEvent(inputEvent);
             InputHandler::clearEvent();
         }
 
-        // Control system update
-        ControlSystem::update(state.currentTemp, state.targetTemp);
-        state.heaterPWM = ControlSystem::getHeaterPWM();
-        state.fanPWM = ControlSystem::getFanPWM();
-        state.heaterOn = (state.heaterPWM > 0);
+        // Control system update (uses unified SystemState) - UPDATED signature
+        ControlSystem::update(state);
 
-        // FIX: Detect heating start/stop and notify safety guard
-        if (state.heaterOn && !wasHeating && !SafetyGuard::isLocked()) {
-            SafetyGuard::notifyHeatingStart(state.currentTemp);
-            log("Heating started, temp rise test active (start temp: %.1f°C)", state.currentTemp);
-        } else if (!state.heaterOn && wasHeating) {
-            // CRITICAL: Notify heating stop to prevent false lock during cooling
-            SafetyGuard::notifyHeatingStop();
-            log("Heating stopped, temp rise test reset");
-        }
-        wasHeating = state.heaterOn;
+        // REMOVED: wasHeating logic and SafetyGuard::notifyHeatingStart/Stop
+        // Cooldown logic removed - fan now controlled by temperature threshold
 
         // Feed watchdog
         esp_task_wdt_reset();
@@ -194,7 +180,7 @@ void taskControl(void* pvParameters) {
 }
 
 /**
- * @brief Network task - runs asynchronously
+ * @brief Network task - runs asynchronously (UPDATED - v2.0)
  */
 void taskNetwork(void* pvParameters) {
     // Initialize watchdog for this task
@@ -202,37 +188,32 @@ void taskNetwork(void* pvParameters) {
 
     log("Task Network started");
 
+    // Get reference to unified SystemState
+    SystemState& state = const_cast<SystemState&>(ControlSystem::getState());
+
     for (;;) {
         NetworkManager::update();
 
-        // Publish state if changed or on heartbeat
-        static float lastTemp = 0.0f;
-        static float lastTargetTemp = 0.0f;
-        static float lastHumidity = 0.0f;
-        static uint8_t lastHeaterPWM = 0;
-        static uint8_t lastFanPWM = 0;
-        static bool lastHeaterOn = false;
+        // Update network state in SystemState
+        state.wifiConnected = NetworkManager::isConnected();
+        state.mqttConnected = NetworkManager::isMQTTConnected();
 
-        // Initialize static variables for state tracking
+        // Publish state if changed or on heartbeat
         static unsigned long lastStatePublish = 0;
         unsigned long now = millis();
 
-        bool stateChanged = (fabs(state.currentTemp - lastTemp) > STATE_CHANGE_TEMP_THRESHOLD) ||
-                           (fabs(state.targetTemp - lastTargetTemp) > 0.0f) ||
-                           (fabs(state.humidity - lastHumidity) > STATE_CHANGE_HUMIDITY_THRESHOLD) ||
-                           (state.heaterPWM != lastHeaterPWM) ||
-                           (state.fanPWM != lastFanPWM) ||
-                           (state.heaterOn != lastHeaterOn);
-
-        if (stateChanged || (now - lastStatePublish >= TASK_PERIOD_HEARTBEAT_MS)) {
-            NetworkManager::publishState(state.currentTemp, state.humidity, state.targetTemp,
-                                        state.heaterPWM, state.fanPWM, state.heaterOn);
-            lastTemp = state.currentTemp;
-            lastTargetTemp = state.targetTemp;
-            lastHumidity = state.humidity;
-            lastHeaterPWM = state.heaterPWM;
-            lastFanPWM = state.fanPWM;
-            lastHeaterOn = state.heaterOn;
+        // TODO: Update NetworkManager::publishState() to use SystemState (see NetworkManager updates below)
+        // For now, publish individual values (will be refactored in next step)
+        if (now - lastStatePublish >= TASK_PERIOD_REPORT_MS) {
+            // Temporarily pass individual values (NetworkManager will be updated later)
+            NetworkManager::publishState(
+                state.currentTemp,
+                state.currentHumidity,
+                state.targetHumidity,  // NEW - v2.0
+                state.ptcPWM,          // Renamed from heaterPWM
+                state.fanPWM,
+                (state.ptcPWM > 0)     // PTC state derived from PWM
+            );
             lastStatePublish = now;
         }
 
@@ -245,7 +226,7 @@ void taskNetwork(void* pvParameters) {
 }
 
 /**
- * @brief Display task - runs every 500ms
+ * @brief Display task - runs every 500ms (UPDATED - v2.0)
  */
 void taskDisplay(void* pvParameters) {
     // Initialize watchdog for this task
@@ -255,11 +236,13 @@ void taskDisplay(void* pvParameters) {
 
     log("Task Display started");
 
+    // Get reference to unified SystemState
+    SystemState& state = const_cast<SystemState&>(ControlSystem::getState());
+
     for (;;) {
         // Get mode name
         const char* modeName;
-        OperatingMode mode = ControlSystem::getMode();
-        switch (mode) {
+        switch (state.mode) {
             case MODE_AUTO:
                 modeName = MODE_NAME_AUTO;
                 break;
@@ -276,14 +259,21 @@ void taskDisplay(void* pvParameters) {
                 modeName = "UNKNOWN";
         }
 
-        // Update display
-        DisplayManager::update(state.currentTemp, state.humidity, state.targetTemp,
-                              state.heaterPWM, state.fanPWM, state.fanRPM,
-                              NetworkManager::isConnected(),
-                              NetworkManager::isMQTTConnected(),
-                              modeName,
-                              ControlSystem::isFeatureEnabled(),
-                              (mode == MODE_READONLY));
+        // TODO: Update DisplayManager::update() to use SystemState (see DisplayManager updates below)
+        // For now, pass individual values (will be refactored in next step)
+        DisplayManager::update(
+            state.currentTemp,
+            state.currentHumidity,
+            state.targetHumidity,    // NEW - v2.0
+            state.ptcPWM,            // Renamed from heaterPWM
+            state.fanPWM,
+            0,                       // fanRPM (not tracked in v2.0)
+            state.wifiConnected,
+            state.mqttConnected,
+            modeName,
+            state.featureEnabled,
+            (state.mode == MODE_READONLY)
+        );
 
         // Feed watchdog
         esp_task_wdt_reset();
@@ -307,6 +297,7 @@ void setup() {
 
     log("========================================");
     log("Smart Drying Module Booting...");
+    log("Version: 2.0 - Humidity-Based Control");
     log("========================================");
 
     // Initialize system watchdog (ONE TIME ONLY)
@@ -341,7 +332,7 @@ void setup() {
     DisplayManager::init();
     DisplayManager::showMessage("System", "Initializing...");
 
-    // Initialize control system
+    // Initialize control system (creates SystemState)
     log("Initializing control system...");
     ControlSystem::init();
 

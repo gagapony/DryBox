@@ -1,23 +1,25 @@
 /**
  * @file PWMDriver.cpp
- * @brief PWM driver for heater and fan control
- * @date 2026-03-12
+ * @brief PWM driver for PTC heater and fan control
+ * @date 2026-03-16
+ * @version 2.0 - Renamed heater → PTC
  */
 
 #include "PWMDriver.h"
 
-uint8_t PWMDriver::heaterPWM = 0;
+// Static member initialization
+uint8_t PWMDriver::ptcPWM = 0;  // RENAMED from heaterPWM
 uint8_t PWMDriver::fanPWM = 0;
 bool PWMDriver::initialized = false;
 
 /**
- * @brief Initialize PWM channels for heater and fan
+ * @brief Initialize PWM channels for PTC heater and fan
  */
 void PWMDriver::init() {
     if (!initialized) {
-        // Initialize heater PWM (GPIO1, 200Hz)
-        ledcSetup(0, PWM_FREQ_HEATER_HZ, PWM_RESOLUTION_BITS);
-        ledcAttachPin(PIN_HEATER_PWM, 0);
+        // Initialize PTC heater PWM (GPIO1, 200Hz) - UPDATED constant name
+        ledcSetup(0, PWM_FREQ_PTC_HZ, PWM_RESOLUTION_BITS);
+        ledcAttachPin(PIN_PTC_PWM, 0);
 
         // Initialize fan PWM (GPIO2, 500Hz)
         ledcSetup(1, PWM_FREQ_FAN_HZ, PWM_RESOLUTION_BITS);
@@ -32,13 +34,13 @@ void PWMDriver::init() {
 }
 
 /**
- * @brief Set heater PWM percentage (0-100)
+ * @brief Set PTC heater PWM percentage (0-100) - RENAMED from setHeaterPWM
  */
-void PWMDriver::setHeaterPWM(uint8_t percent) {
+void PWMDriver::setPTCPWM(uint8_t percent) {
     // Clamp percent to 0-100 range
     if (percent > PERCENT_MAX) percent = PERCENT_MAX;
 
-    heaterPWM = percent;
+    ptcPWM = percent;
     uint32_t rawValue = percentToRaw(percent);
     ledcWrite(0, rawValue);
 }
@@ -56,10 +58,10 @@ void PWMDriver::setFanPWM(uint8_t percent) {
 }
 
 /**
- * @brief Get current heater PWM percentage
+ * @brief Get current PTC heater PWM percentage - RENAMED from getHeaterPWM
  */
-uint8_t PWMDriver::getHeaterPWM() {
-    return heaterPWM;
+uint8_t PWMDriver::getPTCPWM() {
+    return ptcPWM;
 }
 
 /**

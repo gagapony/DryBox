@@ -1,7 +1,8 @@
 /**
  * @file DisplayManager.cpp
  * @brief OLED display manager for showing system status and messages
- * @date 2026-03-12
+ * @date 2026-03-16
+ * @version 2.0 - Updated for humidity-based control
  */
 
 #include "DisplayManager.h"
@@ -16,7 +17,7 @@ char DisplayManager::line3[DISPLAY_LINE_MAX_LEN] = "";
 char DisplayManager::line4[DISPLAY_LINE_MAX_LEN] = "";
 
 /**
- * @brief Initialize the display
+ * @brief Initialize display
  */
 void DisplayManager::init() {
     if (!initialized) {
@@ -30,38 +31,38 @@ void DisplayManager::init() {
 }
 
 /**
- * @brief Update display with current system status
+ * @brief Update display with current system status (UPDATED - v2.0)
  */
-void DisplayManager::update(float tempC, float humidity, float targetTemp,
-                           uint8_t heatPWM, uint8_t fanPWM, uint16_t fanRPM,
+void DisplayManager::update(float tempC, float humidity, float targetHumidity,
+                           uint8_t ptcPWM, uint8_t fanPWM, uint16_t fanRPM,
                            bool wifiOK, bool mqttOK, const char* mode, bool featureEnabled, bool isReadonlyMode) {
     // Line 1: Temp: XX.X°C  Hum: XX.X%
     snprintf(line1, sizeof(line1), "Temp: %.1f%cC  Hum: %.1f%%",
              tempC, (char)DEGREE_SYMBOL, humidity);
 
-    // Line 2 & 3: Different layout based on READONLY mode
+    // Line 2 & 3: Different layout based on READONLY mode (UPDATED - v2.0)
     if (isReadonlyMode) {
         // READONLY layout
         snprintf(line2, sizeof(line2), "--- READ ONLY ---");
         snprintf(line3, sizeof(line3), "Feature: %s",
                  featureEnabled ? "ON" : "OFF");
     } else {
-        // Normal layout
-        snprintf(line2, sizeof(line2), "Target: %.0f%cC  Heat: %d%%",
-                 targetTemp, (char)DEGREE_SYMBOL, heatPWM);
-        snprintf(line3, sizeof(line3), "Fan: %drpm PWM: %d%%", fanRPM, fanPWM);
+        // Normal layout (UPDATED - v2.0: shows target humidity and PTC PWM)
+        snprintf(line2, sizeof(line2), "Target: %.0f%%RH PTC: %d%%",
+                 targetHumidity, ptcPWM);
+        snprintf(line3, sizeof(line3), "Fan: %d%%  Thresh: %.0f%cC",
+                 fanPWM, TEMP_THRESHOLD_C, (char)DEGREE_SYMBOL);
     }
 
-    // Line 4: WiFi: XX MQTT: XX [MODE] ON/OFF
-    snprintf(line4, sizeof(line4), "WiFi: %s MQTT: %s [%s] %s",
-             wifiOK ? "OK" : "--", mqttOK ? "OK" : "--", mode,
-             featureEnabled ? "ON" : "OFF");
+    // Line 4: WiFi: XX MQTT: XX [MODE]
+    snprintf(line4, sizeof(line4), "WiFi: %s MQTT: %s [%s]",
+             wifiOK ? "OK" : "--", mqttOK ? "OK" : "--", mode);
 
     render();
 }
 
 /**
- * @brief Clear the display buffer
+ * @brief Clear display buffer
  */
 void DisplayManager::clear() {
     u8g2.clearBuffer();
@@ -69,7 +70,7 @@ void DisplayManager::clear() {
 }
 
 /**
- * @brief Show a two-line message on the display
+ * @brief Show a two-line message on display
  */
 void DisplayManager::showMessage(const char* line1, const char* line2) {
     u8g2.clearBuffer();
@@ -82,7 +83,7 @@ void DisplayManager::showMessage(const char* line1, const char* line2) {
 }
 
 /**
- * @brief Render the four status lines to the display
+ * @brief Render four status lines to display
  */
 void DisplayManager::render() {
     u8g2.clearBuffer();

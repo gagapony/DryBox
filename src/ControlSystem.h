@@ -5,6 +5,39 @@
 #include "config.h"
 #include "PIDController.h"
 
+// ============================================================================
+// UNIFIED STATE STRUCTURE (NEW - v2.0)
+// ============================================================================
+
+struct SystemState {
+    // Sensor readings
+    float currentTemp;        // Current temperature (°C)
+    float currentHumidity;    // Current humidity (%RH)
+
+    // Control targets (user-adjustable)
+    float targetHumidity;     // Target humidity threshold (%RH) - NEW
+    float tempThreshold;      // Fan temperature threshold (°C) - NEW
+
+    // PTC heater state
+    OperatingMode mode;       // Operating mode (AUTO/MANUAL/LOCK/READONLY)
+    uint8_t ptcPWM;          // PTC heater PWM (0-100) - Renamed from heaterPWM
+    bool ptcEnabled;         // PTC heater enabled flag - Renamed from heaterEnabled
+
+    // Fan state
+    uint8_t fanPWM;          // Fan PWM (0-100)
+
+    // Feature switch
+    bool featureEnabled;     // Feature switch state
+
+    // Safety state
+    SafetyEvent lastSafetyEvent;  // Last safety event - NEW
+    bool safetyLocked;       // Safety lock active flag - NEW
+
+    // Network state
+    bool wifiConnected;      // WiFi connection status - NEW
+    bool mqttConnected;     // MQTT connection status - NEW
+};
+
 class ControlSystem {
 public:
     /**
@@ -14,28 +47,33 @@ public:
 
     /**
      * Update control system (call periodically from task)
-     * @param currentTemp Current temperature reading
-     * @param targetTemp Target temperature setpoint
+     * @param state Reference to unified SystemState structure - NEW
      */
-    static void update(float currentTemp, float targetTemp);
+    static void update(SystemState& state);
 
     /**
-     * Get target temperature
-     * @return Target temperature in Celsius
+     * Get current system state (read-only reference)
+     * @return Reference to SystemState - NEW
      */
-    static float getTargetTemp();
+    static const SystemState& getState();
 
     /**
-     * Set target temperature
-     * @param tempC Target temperature in Celsius
+     * Get target humidity - RENAMED from getTargetTemp
+     * @return Target humidity in %RH
      */
-    static void setTargetTemp(float tempC);
+    static float getTargetHumidity();
 
     /**
-     * Get current heater PWM percentage
-     * @return Heater PWM (0-100)
+     * Set target humidity - RENAMED from setTargetTemp
+     * @param humidityPct Target humidity in %RH
      */
-    static uint8_t getHeaterPWM();
+    static void setTargetHumidity(float humidityPct);
+
+    /**
+     * Get current PTC PWM percentage - RENAMED from getHeaterPWM
+     * @return PTC PWM (0-100)
+     */
+    static uint8_t getPTCPWM();
 
     /**
      * Get current fan PWM percentage
@@ -44,16 +82,16 @@ public:
     static uint8_t getFanPWM();
 
     /**
-     * Enable or disable heater
+     * Enable or disable PTC heater - RENAMED from enableHeater
      * @param enable true to enable, false to disable
      */
-    static void enableHeater(bool enable);
+    static void enablePTC(bool enable);
 
     /**
-     * Check if heater is enabled
+     * Check if PTC heater is enabled - RENAMED from isHeaterEnabled
      * @return true if enabled, false otherwise
      */
-    static bool isHeaterEnabled();
+    static bool isPTCEnabled();
 
     /**
      * Start soft-start sequence
@@ -79,18 +117,6 @@ public:
     static void setMode(OperatingMode mode);
 
     /**
-     * Check if fan cooldown is active
-     * @return true if cooldown in progress
-     */
-    static bool isCooldownActive();
-
-    /**
-     * Set manual heater PWM (for MANUAL mode)
-     * @param percent PWM percentage (0-100)
-     */
-    static void setManualHeaterPWM(uint8_t percent);
-
-    /**
      * Check if feature is enabled
      * @return true if feature enabled
      */
@@ -103,36 +129,40 @@ public:
     static void setFeatureEnabled(bool enabled);
 
 private:
-    static PIDController pid;          // Heater PID controller
-    static PIDController fanPID;       // Fan PID controller (NEW)
-    static float targetTemp;
-    static bool heaterEnabled;
-    static OperatingMode mode;
-    static uint8_t manualHeaterPWM;  // For MANUAL mode
+    // Unified state structure (single source of truth) - NEW
+    static SystemState state;
 
-    // Feature toggle state
-    static bool featureEnabled;
-    static OperatingMode modeBeforeReadOnly;
+    // PID controllers - RENAMED and UPDATED
+    static PIDController ptcPID;  // Humidity-based PTC PID controller (REPLACED from pid)
+    static PIDController fanPID;  // Temperature-based fan PID controller
 
     // Soft start state
     static unsigned long softStartTime;
     static bool softStartActive;
 
-    // Fan cooldown state
-    static unsigned long coolDownStartTime;
-    static bool coolDownActive;
-    static bool wasHeating;
-
-    // PWM state
-    static uint8_t heaterPWM;
-    static uint8_t fanPWM;
+    // REMOVED: coolDownStartTime, coolDownActive, wasHeating (cooldown logic removed)
+    // REMOVED: manualHeaterPWM (replaced by mode-based logic)
+    // REMOVED: heaterPWM, fanPWM (now in SystemState)
+    // REMOVED: targetTemp, heaterEnabled, mode, featureEnabled (now in SystemState)
 
     /**
-     * Clamp target temperature to valid range
-     * @param tempC Temperature to clamp
-     * @return Clamped temperature
+     * Clamp target humidity to valid range - RENAMED from clampTargetTemp
+     * @param humidityPct Humidity to clamp
+     * @return Clamped humidity
      */
-    static float clampTargetTemp(float tempC);
+    static float clampTargetHumidity(float humidityPct);
+
+    /**
+     * PTC control logic (mode-based) - NEW - v2.0
+     * @param state Reference to SystemState
+     */
+    static void updatePTCControl(SystemState& state);
+
+    /**
+     * Fan control logic (safety interlocks + PID) - NEW - v2.0
+     * @param state Reference to SystemState
+     */
+    static void updateFanControl(SystemState& state);
 };
 
 #endif // CONTROLSYSTEM_H

@@ -7,15 +7,15 @@
 class PWMDriver {
 public:
     /**
-     * Initialize PWM channels for heater and fan
+     * Initialize PWM channels for PTC heater and fan
      */
     static void init();
 
     /**
-     * Set heater PWM percentage (0-100)
+     * Set PTC heater PWM percentage (0-100) - RENAMED from setHeaterPWM
      * @param percent PWM duty cycle (0-100)
      */
-    static void setHeaterPWM(uint8_t percent);
+    static void setPTCPWM(uint8_t percent);
 
     /**
      * Set fan PWM percentage (0-100)
@@ -24,10 +24,10 @@ public:
     static void setFanPWM(uint8_t percent);
 
     /**
-     * Get current heater PWM percentage
-     * @return Current heater PWM (0-100)
+     * Get current PTC heater PWM percentage - RENAMED from getHeaterPWM
+     * @return Current PTC PWM (0-100)
      */
-    static uint8_t getHeaterPWM();
+    static uint8_t getPTCPWM();
 
     /**
      * Get current fan PWM percentage
@@ -36,7 +36,7 @@ public:
     static uint8_t getFanPWM();
 
 private:
-    static uint8_t heaterPWM;
+    static uint8_t ptcPWM;  // RENAMED from heaterPWM
     static uint8_t fanPWM;
     static bool initialized;
 

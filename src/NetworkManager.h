@@ -43,17 +43,17 @@ public:
     static bool isMQTTConnected();
 
     /**
-     * Publish full system state
+     * Publish full system state (UPDATED - v2.0)
      * @param temp Current temperature
      * @param humidity Current humidity
-     * @param targetTemp Target temperature
-     * @param heatPWM Heater PWM percentage
+     * @param targetHumidity Target humidity in %RH (NEW - v2.0)
+     * @param ptcPWM PTC heater PWM percentage (RENAMED from heatPWM)
      * @param fanPWM Fan PWM percentage
-     * @param heaterOn Heater state
+     * @param ptcOn PTC heater state (RENAMED from heaterOn)
      * @return true if published successfully
      */
-    static bool publishState(float temp, float humidity, float targetTemp,
-                            uint8_t heatPWM, uint8_t fanPWM, bool heaterOn);
+    static bool publishState(float temp, float humidity, float targetHumidity,
+                            uint8_t ptcPWM, uint8_t fanPWM, bool ptcOn);
 
     /**
      * Publish system attributes
@@ -69,7 +69,7 @@ public:
     static bool publishAvailability(bool available);
 
     /**
-     * Publish Home Assistant discovery configuration
+     * Publish Home Assistant discovery configuration (UPDATED - v2.0)
      * @return true if published successfully
      */
     static bool publishDiscovery();
@@ -113,10 +113,10 @@ private:
     static bool connectMQTT();
     static void mqttCallback(char* topic, byte* payload, unsigned int length);
 
-    // JSON Building
+    // JSON Building (UPDATED - v2.0)
     static bool buildStateJSON(char* buffer, size_t size, float temp,
-                              float humidity, float targetTemp, uint8_t heatPWM,
-                              uint8_t fanPWM, bool heaterOn, const char* mode);
+                              float humidity, float targetHumidity, uint8_t ptcPWM,
+                              uint8_t fanPWM, bool ptcOn, const char* mode);
     static bool buildAttributesJSON(char* buffer, size_t size);
     static bool buildDiscoveryJSON(char* buffer, size_t size);
 

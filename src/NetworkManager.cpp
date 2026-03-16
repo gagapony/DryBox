@@ -1,7 +1,8 @@
 /**
  * @file NetworkManager.cpp
  * @brief WiFi and MQTT communication manager for remote control and monitoring
- * @date 2026-03-12
+ * @date 2026-03-16
+ * @version 2.0 - Updated for humidity-based control
  */
 
 #include "NetworkManager.h"
@@ -182,10 +183,10 @@ void NetworkManager::mqttCallback(char* topic, byte* payload, unsigned int lengt
 }
 
 /**
- * @brief Publish current state to MQTT
+ * @brief Publish current state to MQTT (UPDATED - v2.0)
  */
-bool NetworkManager::publishState(float temp, float humidity, float targetTemp,
-                                uint8_t heatPWM, uint8_t fanPWM, bool heaterOn) {
+bool NetworkManager::publishState(float temp, float humidity, float targetHumidity,
+                                uint8_t ptcPWM, uint8_t fanPWM, bool ptcOn) {
     if (!mqttClient.connected()) {
         return false;
     }
@@ -203,13 +204,16 @@ bool NetworkManager::publishState(float temp, float humidity, float targetTemp,
         case MODE_LOCK:
             modeName = MODE_NAME_LOCK;
             break;
+        case MODE_READONLY:
+            modeName = MODE_NAME_READONLY;
+            break;
         default:
             modeName = "UNKNOWN";
     }
 
     char buffer[JSON_BUFFER_SIZE_STATE];
-    if (!buildStateJSON(buffer, sizeof(buffer), temp, humidity, targetTemp,
-                       heatPWM, fanPWM, heaterOn, modeName)) {
+    if (!buildStateJSON(buffer, sizeof(buffer), temp, humidity, targetHumidity,
+                       ptcPWM, fanPWM, ptcOn, modeName)) {
         log("ERROR: State JSON serialization failed (buffer too small)");
         return false;  // FIX: Don't publish truncated data
     }
@@ -247,7 +251,7 @@ bool NetworkManager::publishAvailability(bool available) {
 }
 
 /**
- * @brief Publish Home Assistant discovery config
+ * @brief Publish Home Assistant discovery config (UPDATED - v2.0)
  */
 bool NetworkManager::publishDiscovery() {
     if (!mqttClient.connected()) {
@@ -264,7 +268,7 @@ bool NetworkManager::publishDiscovery() {
 }
 
 /**
- * @brief Process JSON command from MQTT
+ * @brief Process JSON command from MQTT (UPDATED - v2.0)
  */
 void NetworkManager::processCommand(const char* payload) {
     // Parse JSON command
@@ -279,18 +283,18 @@ void NetworkManager::processCommand(const char* payload) {
     if (doc.containsKey("power")) {
         const char* power = doc["power"];
         if (strcmp(power, "ON") == 0) {
-            ControlSystem::enableHeater(true);
+            ControlSystem::enablePTC(true);  // RENAMED from enableHeater
             ControlSystem::startSoftStart();
         } else if (strcmp(power, "OFF") == 0) {
-            ControlSystem::enableHeater(false);
+            ControlSystem::enablePTC(false);  // RENAMED from enableHeater
         }
     }
 
-    // Handle temperature command
-    if (doc.containsKey("target_temperature")) {
-        float targetTemp = doc["target_temperature"];
-        if (targetTemp >= TEMP_MIN_C && targetTemp <= TEMP_MAX_C) {
-            ControlSystem::setTargetTemp(targetTemp);
+    // Handle target_humidity command (NEW - v2.0, RENAMED from target_temperature)
+    if (doc.containsKey("target_humidity")) {
+        float targetHumidity = doc["target_humidity"];
+        if (targetHumidity >= HUMIDITY_MIN_PCT && targetHumidity <= HUMIDITY_MAX_PCT) {
+            ControlSystem::setTargetHumidity(targetHumidity);  // RENAMED from setTargetTemp
         }
     }
 
@@ -302,7 +306,7 @@ void NetworkManager::processCommand(const char* payload) {
         } else if (strcmp(mode, "manual") == 0) {
             ControlSystem::setMode(MODE_MANUAL);
         } else if (strcmp(mode, "off") == 0) {
-            ControlSystem::enableHeater(false);
+            ControlSystem::enablePTC(false);  // RENAMED from enableHeater
         }
     }
 }
@@ -336,20 +340,20 @@ void NetworkManager::setCommandCallback(void (*callback)(const char*)) {
 }
 
 /**
- * @brief Build state JSON payload
+ * @brief Build state JSON payload (UPDATED - v2.0)
  * @return true if serialization successful, false if truncated
  */
 bool NetworkManager::buildStateJSON(char* buffer, size_t size, float temp,
-                                   float humidity, float targetTemp, uint8_t heatPWM,
-                                   uint8_t fanPWM, bool heaterOn, const char* mode) {
+                                   float humidity, float targetHumidity, uint8_t ptcPWM,
+                                   uint8_t fanPWM, bool ptcOn, const char* mode) {
     StaticJsonDocument<JSON_BUFFER_SIZE_STATE> doc;
 
     doc["temperature"] = round(temp * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;  // Round to 1 decimal
     doc["humidity"] = round(humidity * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;
-    doc["target_temperature"] = round(targetTemp * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;
-    doc["heater_power"] = heatPWM;
+    doc["target_humidity"] = round(targetHumidity * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;  // NEW - v2.0
+    doc["ptc_power"] = ptcPWM;  // RENAMED from heater_power
     doc["fan_power"] = fanPWM;
-    doc["heater_state"] = heaterOn ? "ON" : "OFF";
+    doc["ptc_state"] = ptcOn ? "ON" : "OFF";  // RENAMED from heater_state
     doc["mode"] = mode;
 
     size_t bytesWritten = serializeJson(doc, buffer, size);
@@ -367,7 +371,7 @@ bool NetworkManager::buildStateJSON(char* buffer, size_t size, float temp,
 }
 
 /**
- * @brief Build attributes JSON payload
+ * @brief Build attributes JSON payload (UPDATED - v2.0)
  * @return true if serialization successful, false if truncated
  */
 bool NetworkManager::buildAttributesJSON(char* buffer, size_t size) {
@@ -378,7 +382,7 @@ bool NetworkManager::buildAttributesJSON(char* buffer, size_t size) {
     doc["safety_locked"] = SafetyGuard::isLocked();
     doc["last_safety_event"] = SafetyGuard::getEventName(SafetyGuard::getLastEvent());
     doc["soft_start_active"] = ControlSystem::isSoftStartActive();
-    doc["cooldown_active"] = ControlSystem::isCooldownActive();
+    // REMOVED: cooldown_active (cooldown logic removed in v2.0)
 
     size_t bytesWritten = serializeJson(doc, buffer, size);
 
@@ -394,7 +398,7 @@ bool NetworkManager::buildAttributesJSON(char* buffer, size_t size) {
 }
 
 /**
- * @brief Build Home Assistant discovery JSON payload
+ * @brief Build Home Assistant discovery JSON payload (UPDATED - v2.0)
  * @return true if serialization successful, false if truncated
  */
 bool NetworkManager::buildDiscoveryJSON(char* buffer, size_t size) {
@@ -407,13 +411,14 @@ bool NetworkManager::buildDiscoveryJSON(char* buffer, size_t size) {
     device["model"] = "ESP32-C3";
     device["manufacturer"] = "Custom";
 
-    // Climate entity config
+    // Climate entity config (UPDATED - v2.0 for humidity control)
     doc["name"] = "Smart Drying Module";
     doc["unique_id"] = "smart-drying-climate-" + deviceID;
-    doc["min_temp"] = TEMP_MIN_C;
-    doc["max_temp"] = TEMP_MAX_C;
-    doc["temp_step"] = TEMP_STEP_C;
-    doc["modes"] = "auto";
+    doc["min_temp"] = TEMP_THRESHOLD_C;  // Temperature threshold (for fan control)
+    doc["max_temp"] = TEMP_CRITICAL_C;  // Critical temperature (safety limit)
+    doc["min_humidity"] = HUMIDITY_MIN_PCT;  // NEW - v2.0
+    doc["max_humidity"] = HUMIDITY_MAX_PCT;  // NEW - v2.0
+    doc["humidity_step"] = HUMIDITY_STEP_PCT;  // NEW - v2.0
 
     JsonArray modes = doc.createNestedArray("modes");
     modes.add("auto");
@@ -421,9 +426,9 @@ bool NetworkManager::buildDiscoveryJSON(char* buffer, size_t size) {
     modes.add("off");
 
     doc["power_command_topic"] = getCommandTopic();
-    doc["temperature_command_topic"] = getCommandTopic();
+    doc["target_humidity_command_topic"] = getCommandTopic();  // NEW - v2.0
     doc["temperature_state_topic"] = getStateTopic();
-    doc["current_temperature_topic"] = getStateTopic();
+    doc["current_humidity_topic"] = getStateTopic();  // NEW - v2.0
     doc["availability_topic"] = getAvailabilityTopic();
     doc["payload_on"] = "ON";
     doc["payload_off"] = "OFF";

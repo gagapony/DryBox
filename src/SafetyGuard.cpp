@@ -1,7 +1,8 @@
 /**
  * @file SafetyGuard.cpp
  * @brief Safety monitoring system for temperature, sensor, and operational safety
- * @date 2026-03-12
+ * @date 2026-03-16
+ * @version 2.0 - Updated for unified SystemState
  */
 
 #include "SafetyGuard.h"
@@ -42,9 +43,27 @@ void SafetyGuard::init() {
 }
 
 /**
- * @brief Perform all safety checks
+ * @brief Perform all safety checks (UPDATED - v2.0)
  */
-void SafetyGuard::check(float currentTemp, float humidity, bool sensorOK) {
+void SafetyGuard::check(const SystemState& state, bool sensorOK) {
+    float currentTemp = state.currentTemp;
+    float humidity = state.currentHumidity;
+
+    // Track heating state from SystemState (v2.0 - removed external notifyHeatingStart/Stop)
+    bool isHeating = (state.ptcPWM > 0);
+    static bool wasHeating = false;
+
+    if (isHeating && !wasHeating) {
+        // Heating just started - record initial temp for rise test
+        heatingStartTime = millis();
+        tempAtHeatingStart = currentTemp;
+    } else if (!isHeating && wasHeating) {
+        // Heating just stopped - reset rise test to prevent false lock during cooling
+        heatingStartTime = 0;
+        tempAtHeatingStart = 0.0f;
+    }
+    wasHeating = isHeating;
+
     // Check out of range first
     bool outOfRange = (currentTemp < TEMP_VALID_MIN_C ||
                        currentTemp > TEMP_VALID_MAX_C ||
@@ -87,7 +106,7 @@ void SafetyGuard::check(float currentTemp, float humidity, bool sensorOK) {
     }
 
     // Check temp rise (only if heating and not locked)
-    // Note: heatingStartTime is reset by notifyHeatingStop() to prevent false locks during cooling
+    // Note: heatingStartTime is reset when heating stops to prevent false locks during cooling
     if (heatingStartTime > 0 && !locked) {
         unsigned long elapsed = millis() - heatingStartTime;
         if (elapsed >= TEMP_RISE_TEST_DURATION_MS) {
@@ -125,9 +144,9 @@ void SafetyGuard::triggerLock(SafetyEvent event) {
         lockTime = millis();
         modeBeforeLock = ControlSystem::getMode();
         ControlSystem::setMode(MODE_LOCK);
-        ControlSystem::enableHeater(false);
-        // Force heater off via PWM driver
-        PWMDriver::setHeaterPWM(0);
+        ControlSystem::enablePTC(false);  // RENAMED from enableHeater
+        // Force PTC off via PWM driver
+        PWMDriver::setPTCPWM(0);  // RENAMED from setHeaterPWM
     }
 }
 
@@ -164,22 +183,7 @@ OperatingMode SafetyGuard::getSafeMode() {
     return modeBeforeLock;
 }
 
-/**
- * @brief Notify that heating has started (for temp rise test)
- */
-void SafetyGuard::notifyHeatingStart(float currentTemp) {
-    heatingStartTime = millis();
-    tempAtHeatingStart = currentTemp;  // FIX: Capture initial temperature
-}
-
-/**
- * @brief Notify that heating has stopped (reset temp rise test)
- * CRITICAL: Must be called when heater stops to avoid false lock during cooling
- */
-void SafetyGuard::notifyHeatingStop() {
-    heatingStartTime = 0;  // CRITICAL: Reset to prevent false lock during cooling
-    tempAtHeatingStart = 0.0f;
-}
+// REMOVED: notifyHeatingStart() and notifyHeatingStop() (v2.0 - now tracked internally)
 
 /**
  * @brief Get the time when lock was triggered

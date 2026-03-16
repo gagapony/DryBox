@@ -13,11 +13,11 @@ public:
     static void init();
 
     /**
-     * Update display with current system state
+     * Update display with current system state (UPDATED - v2.0)
      * @param tempC Current temperature in Celsius
      * @param humidity Current humidity in percentage
-     * @param targetTemp Target temperature in Celsius
-     * @param heatPWM Heater PWM percentage (0-100)
+     * @param targetHumidity Target humidity in %RH (NEW - v2.0)
+     * @param ptcPWM PTC heater PWM percentage (0-100) (RENAMED from heatPWM)
      * @param fanPWM Fan PWM percentage (0-100)
      * @param fanRPM Fan speed in RPM (optional, can be 0)
      * @param wifiOK WiFi connection status
@@ -26,8 +26,8 @@ public:
      * @param featureEnabled Feature toggle status
      * @param isReadonlyMode True if in READONLY mode
      */
-    static void update(float tempC, float humidity, float targetTemp,
-                      uint8_t heatPWM, uint8_t fanPWM, uint16_t fanRPM,
+    static void update(float tempC, float humidity, float targetHumidity,
+                      uint8_t ptcPWM, uint8_t fanPWM, uint16_t fanRPM,
                       bool wifiOK, bool mqttOK, const char* mode, bool featureEnabled, bool isReadonlyMode);
 
     /**
@@ -51,7 +51,7 @@ private:
     static char line4[DISPLAY_LINE_MAX_LEN];
 
     /**
-     * Render the display
+     * Render display
      */
     static void render();
 };

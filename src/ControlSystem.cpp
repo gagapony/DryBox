@@ -1,219 +1,151 @@
 /**
  * @file ControlSystem.cpp
- * @brief Main control system for temperature regulation and heater/fan management
- * @date 2026-03-12
+ * @brief Main control system for humidity-based PTC regulation and fan management
+ * @date 2026-03-16
+ * @version 2.0 - Major redesign: Humidity-based control, unified state management
  */
 
 #include "ControlSystem.h"
 #include "PWMDriver.h"
 
-// Static member initialization
-PIDController ControlSystem::pid(PID_KP, PID_KI, PID_KD, PID_OUTPUT_MIN, PID_OUTPUT_MAX);
+// ============================================================================
+// STATIC MEMBER INITIALIZATION
+// ============================================================================
+
+// Unified state structure (single source of truth) - NEW
+SystemState ControlSystem::state = {
+    .currentTemp = 0.0f,
+    .currentHumidity = 0.0f,
+    .targetHumidity = HUMIDITY_DEFAULT_PCT,
+    .tempThreshold = TEMP_THRESHOLD_C,
+    .mode = MODE_AUTO,
+    .ptcPWM = 0,
+    .ptcEnabled = false,
+    .fanPWM = 0,
+    .featureEnabled = true,
+    .lastSafetyEvent = SAFETY_NONE,
+    .safetyLocked = false,
+    .wifiConnected = false,
+    .mqttConnected = false
+};
+
+// PID controllers (UPDATED - v2.0)
+PIDController ControlSystem::ptcPID(PTC_PID_KP, PTC_PID_KI, PTC_PID_KD,
+                                     PTC_PID_OUTPUT_MIN, PTC_PID_OUTPUT_MAX);
 PIDController ControlSystem::fanPID(FAN_PID_KP, FAN_PID_KI, FAN_PID_KD,
                                    FAN_PID_OUTPUT_MIN, FAN_PID_OUTPUT_MAX);
-float ControlSystem::targetTemp = TEMP_DEFAULT_C;
-bool ControlSystem::heaterEnabled = false;
-OperatingMode ControlSystem::mode = MODE_AUTO;
-uint8_t ControlSystem::manualHeaterPWM = 0;
-bool ControlSystem::featureEnabled = true;
-OperatingMode ControlSystem::modeBeforeReadOnly = MODE_AUTO;
 
+// Soft start state
 unsigned long ControlSystem::softStartTime = 0;
 bool ControlSystem::softStartActive = false;
 
-unsigned long ControlSystem::coolDownStartTime = 0;
-bool ControlSystem::coolDownActive = false;
-bool ControlSystem::wasHeating = false;
+// REMOVED: coolDownStartTime, coolDownActive, wasHeating (cooldown logic removed)
+// REMOVED: manualHeaterPWM, heaterPWM, fanPWM, targetTemp, heaterEnabled, mode, featureEnabled
+//          (now in SystemState)
 
-uint8_t ControlSystem::heaterPWM = 0;
-uint8_t ControlSystem::fanPWM = 0;
+// ============================================================================
+// PUBLIC METHODS
+// ============================================================================
 
 /**
  * @brief Initialize the control system
  */
 void ControlSystem::init() {
-    // PID controllers already initialized in static members
-    pid.reset();      // Reset heater PID state
-    fanPID.reset();   // Reset fan PID state (NEW)
-    targetTemp = TEMP_DEFAULT_C;
-    heaterEnabled = false;
-    mode = MODE_AUTO;
-    manualHeaterPWM = 0;
-    featureEnabled = true;
-    modeBeforeReadOnly = MODE_AUTO;
+    // Reset PID controllers
+    ptcPID.reset();
+    fanPID.reset();
+
+    // Initialize SystemState with defaults
+    state.currentTemp = 0.0f;
+    state.currentHumidity = 0.0f;
+    state.targetHumidity = HUMIDITY_DEFAULT_PCT;
+    state.tempThreshold = TEMP_THRESHOLD_C;
+    state.mode = MODE_AUTO;
+    state.ptcPWM = 0;
+    state.ptcEnabled = false;
+    state.fanPWM = 0;
+    state.featureEnabled = true;
+    state.lastSafetyEvent = SAFETY_NONE;
+    state.safetyLocked = false;
+    state.wifiConnected = false;
+    state.mqttConnected = false;
+
+    // Reset soft start
     softStartActive = false;
-    coolDownActive = false;
-    wasHeating = false;
-    heaterPWM = 0;
-    fanPWM = 0;
+
+    // REMOVED: cooldown state initialization
 }
 
 /**
- * @brief Update control system based on current temperature
+ * @brief Update control system based on current state (NEW - v2.0)
+ * @param state Reference to unified SystemState structure
  */
-void ControlSystem::update(float currentTemp, float targetTemp) {
-    uint8_t desiredFanPWM = 0;
-    uint8_t desiredHeaterPWM = 0;
+void ControlSystem::update(SystemState& state) {
+    // PTC control logic (mode-based, humidity PID)
+    updatePTCControl(state);
 
-    // ====================================================================
-    // HEATER CONTROL (使用 switch case - 改进 1)
-    // ====================================================================
+    // Fan control logic (safety interlocks + temperature threshold PID)
+    updateFanControl(state);
 
-    switch (mode) {
-        case MODE_AUTO:
-        case MODE_MANUAL:
-            // Normal operation modes
-            if (softStartActive) {
-                // Soft start: linear ramp from 0 to target over 3 seconds
-                unsigned long elapsed = millis() - softStartTime;
-                if (elapsed >= SOFT_START_DURATION_MS) {
-                    softStartActive = false;
-                    if (featureEnabled && isHeaterEnabled()) {
-                        if (mode == MODE_AUTO) {
-                            desiredHeaterPWM = (uint8_t)pid.compute(targetTemp, currentTemp);
-                        } else {
-                            desiredHeaterPWM = manualHeaterPWM;
-                        }
-                    }
-                } else {
-                    desiredHeaterPWM = (uint8_t)((elapsed * PERCENT_MAX) / SOFT_START_DURATION_MS);
-                }
-            } else {
-                // Normal operation
-                if (featureEnabled && isHeaterEnabled()) {
-                    if (mode == MODE_AUTO) {
-                        desiredHeaterPWM = (uint8_t)pid.compute(targetTemp, currentTemp);
-                    } else {
-                        desiredHeaterPWM = manualHeaterPWM;
-                    }
-                }
-            }
-            break;
-
-        case MODE_LOCK:
-        case MODE_READONLY:
-            // Safety and read-only modes: heater disabled
-            desiredHeaterPWM = 0;
-            break;
-
-        default:
-            // Unknown mode: safe default - heater disabled
-            desiredHeaterPWM = 0;
-            break;
-    }
-
-    // ====================================================================
-    // COOLDOWN STATE MACHINE (由加热状态决定，不由模式决定 - 改进 2)
-    // ====================================================================
-
-    // Current heating state
-    bool isHeating = (desiredHeaterPWM > 0);
-
-    // Detect transition from heating to not heating
-    if (wasHeating && !isHeating) {
-        // Heating stopped - start cooldown
-        coolDownStartTime = millis();
-        coolDownActive = true;
-    }
-
-    // Check if cooldown period is over
-    if (coolDownActive && (millis() - coolDownStartTime >= FAN_COOLDOWN_DURATION_MS)) {
-        coolDownActive = false;
-    }
-
-    // Update wasHeating for next cycle
-    wasHeating = isHeating;
-
-    // ====================================================================
-    // FAN CONTROL LOGIC (使用 PID 控制 - v1.5)
-    // ====================================================================
-
-    switch (mode) {
-        case MODE_AUTO:
-        case MODE_MANUAL:
-            // Normal modes
-            if (isHeating) {
-                // PID control: Higher temperature = Higher fan speed
-                // Use currentTemp as input, 0 as setpoint
-                uint8_t pidFanPWM = (uint8_t)fanPID.compute(0, currentTemp);
-
-                // Minimum fan speed while heating (safety requirement)
-                desiredFanPWM = max((uint8_t)pidFanPWM, (uint8_t)FAN_MIN_PERCENT_WHILE_HEATING);
-            } else if (coolDownActive) {
-                // Cooldown: Full PID control (adaptive based on temperature)
-                desiredFanPWM = (uint8_t)fanPID.compute(0, currentTemp);
-            }
-            // else: desiredFanPWM = 0 (no heating, no cooldown)
-            break;
-
-        case MODE_LOCK:
-        case MODE_READONLY:
-            // Safety and read-only modes
-            // Heater is disabled (desiredHeaterPWM = 0)
-            // Cooldown continues if was previously heating
-            if (coolDownActive) {
-                // Cooldown with PID control (adaptive)
-                desiredFanPWM = (uint8_t)fanPID.compute(0, currentTemp);
-            } else {
-                desiredFanPWM = 0;
-            }
-            break;
-
-        default:
-            // Unknown mode: safe default
-            desiredFanPWM = 0;
-            break;
-    }
-
-    // Apply PWM
-    PWMDriver::setHeaterPWM(desiredHeaterPWM);
-    PWMDriver::setFanPWM(desiredFanPWM);
-
-    // Store state
-    heaterPWM = desiredHeaterPWM;
-    fanPWM = desiredFanPWM;
+    // Apply PWM outputs (from SystemState)
+    PWMDriver::setPTCPWM(state.ptcPWM);
+    PWMDriver::setFanPWM(state.fanPWM);
 }
 
 /**
- * @brief Get the current target temperature
+ * @brief Get current system state (read-only reference) - NEW
+ * @return Reference to SystemState
  */
-float ControlSystem::getTargetTemp() {
-    return targetTemp;
+const SystemState& ControlSystem::getState() {
+    return state;
 }
 
 /**
- * @brief Set the target temperature (clamped to valid range)
+ * @brief Get target humidity - RENAMED from getTargetTemp
+ * @return Target humidity in %RH
  */
-void ControlSystem::setTargetTemp(float tempC) {
-    targetTemp = clampTargetTemp(tempC);
+float ControlSystem::getTargetHumidity() {
+    return state.targetHumidity;
 }
 
 /**
- * @brief Get the current heater PWM percentage
+ * @brief Set target humidity (clamped to valid range) - RENAMED from setTargetTemp
+ * @param humidityPct Target humidity in %RH
  */
-uint8_t ControlSystem::getHeaterPWM() {
-    return heaterPWM;
+void ControlSystem::setTargetHumidity(float humidityPct) {
+    state.targetHumidity = clampTargetHumidity(humidityPct);
 }
 
 /**
- * @brief Get the current fan PWM percentage
+ * @brief Get current PTC PWM percentage - RENAMED from getHeaterPWM
+ * @return PTC PWM (0-100)
+ */
+uint8_t ControlSystem::getPTCPWM() {
+    return state.ptcPWM;
+}
+
+/**
+ * @brief Get current fan PWM percentage
+ * @return Fan PWM (0-100)
  */
 uint8_t ControlSystem::getFanPWM() {
-    return fanPWM;
+    return state.fanPWM;
 }
 
 /**
- * @brief Enable or disable the heater
+ * @brief Enable or disable PTC heater - RENAMED from enableHeater
+ * @param enable true to enable, false to disable
  */
-void ControlSystem::enableHeater(bool enable) {
-    heaterEnabled = enable;
+void ControlSystem::enablePTC(bool enable) {
+    state.ptcEnabled = enable;
 }
 
 /**
- * @brief Check if heater is enabled
+ * @brief Check if PTC heater is enabled - RENAMED from isHeaterEnabled
+ * @return true if enabled, false otherwise
  */
-bool ControlSystem::isHeaterEnabled() {
-    return heaterEnabled;
+bool ControlSystem::isPTCEnabled() {
+    return state.ptcEnabled;
 }
 
 /**
@@ -222,110 +154,213 @@ bool ControlSystem::isHeaterEnabled() {
 void ControlSystem::startSoftStart() {
     softStartTime = millis();
     softStartActive = true;
-    pid.reset();  // Reset PID state for fresh start
+    ptcPID.reset();  // Reset PID state for fresh start
 }
 
 /**
  * @brief Check if soft-start is active
+ * @return true if soft-start in progress
  */
 bool ControlSystem::isSoftStartActive() {
     return softStartActive;
 }
 
 /**
- * @brief Get the current operating mode
+ * @brief Get current operating mode
+ * @return Current OperatingMode
  */
 OperatingMode ControlSystem::getMode() {
-    return mode;
+    return state.mode;
 }
 
 /**
- * @brief Set the operating mode
+ * @brief Set operating mode
+ * @param newMode New OperatingMode
  */
 void ControlSystem::setMode(OperatingMode newMode) {
     // Handle mode transition logic
     switch (newMode) {
         case MODE_LOCK:
-            // Safety lock mode: disable heater and reset soft-start
-            enableHeater(false);
+            // Safety lock mode: disable PTC and reset soft-start
+            state.ptcEnabled = false;
             softStartActive = false;
-            // Cooldown continues naturally - DO NOT force stop
+            // Cooldown logic removed - fan controlled by temperature threshold
             break;
 
         case MODE_READONLY:
-            // Read-only mode: disable heater and reset soft-start
-            enableHeater(false);
+            // Read-only mode: disable PTC and reset soft-start
+            state.ptcEnabled = false;
             softStartActive = false;
-            // Cooldown continues naturally - DO NOT force stop
+            // Cooldown logic removed - fan controlled by temperature threshold
             break;
 
         case MODE_AUTO:
         case MODE_MANUAL:
             // Normal modes: no special reset needed
-            // States (soft-start, cooldown) continue naturally
+            // States (soft-start) continue naturally
             break;
 
         default:
             // Unknown mode: treat as LOCK for safety
-            enableHeater(false);
+            state.ptcEnabled = false;
             softStartActive = false;
-            // Cooldown continues naturally - DO NOT force stop
             break;
     }
 
     // Update mode
-    mode = newMode;
-}
-
-/**
- * @brief Check if cooldown period is active
- */
-bool ControlSystem::isCooldownActive() {
-    return coolDownActive;
-}
-
-/**
- * @brief Set manual heater PWM percentage (clamped to 0-100)
- */
-void ControlSystem::setManualHeaterPWM(uint8_t percent) {
-    if (percent > PERCENT_MAX) percent = PERCENT_MAX;
-    manualHeaterPWM = percent;
+    state.mode = newMode;
 }
 
 /**
  * @brief Check if feature is enabled
+ * @return true if feature enabled
  */
 bool ControlSystem::isFeatureEnabled() {
-    return featureEnabled;
+    return state.featureEnabled;
 }
 
 /**
  * @brief Set feature enabled/disabled
+ * @param enabled true to enable, false to disable
  */
 void ControlSystem::setFeatureEnabled(bool enabled) {
-    featureEnabled = enabled;
+    state.featureEnabled = enabled;
+    static OperatingMode modeBeforeReadOnly = MODE_AUTO;  // Local static for tracking
+
     if (enabled) {
-        // Feature ON: 恢复之前的模式（如果当前是 READONLY）
-        if (mode == MODE_READONLY) {
+        // Feature ON: restore previous mode (if currently READONLY)
+        if (state.mode == MODE_READONLY) {
             setMode(modeBeforeReadOnly);
         }
     } else {
-        // Feature OFF: 保存当前模式，强制进入 READONLY（除非 LOCK）
-        modeBeforeReadOnly = mode;
-        if (mode != MODE_LOCK) {
+        // Feature OFF: save current mode, force READONLY (unless LOCK)
+        modeBeforeReadOnly = state.mode;
+        if (state.mode != MODE_LOCK) {
             setMode(MODE_READONLY);
         }
     }
 }
 
+// ============================================================================
+// PRIVATE METHODS
+// ============================================================================
+
 /**
- * @brief Clamp target temperature to valid range
+ * @brief PTC control logic (mode-based, humidity PID) - NEW - v2.0
+ * @param state Reference to SystemState
  */
-float ControlSystem::clampTargetTemp(float tempC) {
-    if (tempC < TEMP_MIN_C) {
-        return TEMP_MIN_C;
-    } else if (tempC > TEMP_MAX_C) {
-        return TEMP_MAX_C;
+void ControlSystem::updatePTCControl(SystemState& state) {
+    uint8_t desiredPTCPWM = 0;
+
+    switch (state.mode) {
+        case MODE_AUTO:
+            // Humidity-based PID control
+            if (state.featureEnabled && state.ptcEnabled) {
+                if (softStartActive) {
+                    // Soft start: linear ramp from 0 to PID output over 3 seconds
+                    unsigned long elapsed = millis() - softStartTime;
+                    if (elapsed >= SOFT_START_DURATION_MS) {
+                        softStartActive = false;
+                        // Normal PID control based on humidity
+                        float humidityError = state.targetHumidity - state.currentHumidity;
+                        desiredPTCPWM = (uint8_t)ptcPID.compute(humidityError, 0);
+                    } else {
+                        // Linear ramp during soft start
+                        desiredPTCPWM = (uint8_t)((elapsed * PERCENT_MAX) / SOFT_START_DURATION_MS);
+                    }
+                } else {
+                    // Normal PID control based on humidity
+                    float humidityError = state.targetHumidity - state.currentHumidity;
+                    desiredPTCPWM = (uint8_t)ptcPID.compute(humidityError, 0);
+                }
+            } else {
+                // Feature disabled or PTC not enabled
+                desiredPTCPWM = 0;
+            }
+            break;
+
+        case MODE_MANUAL:
+            // ON/OFF control
+            if (state.featureEnabled && state.ptcEnabled) {
+                desiredPTCPWM = PERCENT_MAX;  // 100% when ON
+            } else {
+                desiredPTCPWM = 0;  // OFF
+            }
+            break;
+
+        case MODE_LOCK:
+            // Always ON (controlled by PID)
+            float humidityError = state.targetHumidity - state.currentHumidity;
+            desiredPTCPWM = (uint8_t)ptcPID.compute(humidityError, 0);
+            break;
+
+        case MODE_READONLY:
+            // Always OFF
+            desiredPTCPWM = 0;
+            break;
+
+        default:
+            // Unknown mode: safe default - PTC disabled
+            desiredPTCPWM = 0;
+            break;
     }
-    return tempC;
+
+    // Update SystemState directly (single source of truth)
+    state.ptcPWM = desiredPTCPWM;
+}
+
+/**
+ * @brief Fan control logic (safety interlocks + temperature threshold PID) - NEW - v2.0
+ * @param state Reference to SystemState
+ */
+void ControlSystem::updateFanControl(SystemState& state) {
+    uint8_t desiredFanPWM = 0;
+
+    // ====================================================================
+    // SAFETY CHECK 1: Temperature threshold interlock (NEW - v2.0)
+    // ====================================================================
+    if (state.currentTemp > state.tempThreshold) {
+        // Fan must run when temperature > threshold
+        float tempError = state.currentTemp - state.tempThreshold;
+        desiredFanPWM = (uint8_t)fanPID.compute(tempError, 0);
+        // Apply minimum for threshold interlock
+        if (desiredFanPWM < FAN_MIN_PERCENT_TEMP_THRESHOLD) {
+            desiredFanPWM = FAN_MIN_PERCENT_TEMP_THRESHOLD;
+        }
+    }
+    // ====================================================================
+    // SAFETY CHECK 2: PTC-Fan interlock (MANDATORY)
+    // ====================================================================
+    else if (state.ptcPWM > 0) {
+        // Fan must run when PTC is heating
+        float tempError = state.currentTemp;  // Higher temp = higher fan
+        desiredFanPWM = (uint8_t)fanPID.compute(tempError, 0);
+        // Apply minimum for PTC interlock
+        if (desiredFanPWM < FAN_MIN_PERCENT_PTC_ACTIVE) {
+            desiredFanPWM = FAN_MIN_PERCENT_PTC_ACTIVE;
+        }
+    }
+    // ====================================================================
+    // NORMAL OPERATION: Fan off
+    // ====================================================================
+    else {
+        desiredFanPWM = 0;
+    }
+
+    // Update SystemState directly (single source of truth)
+    state.fanPWM = desiredFanPWM;
+}
+
+/**
+ * @brief Clamp target humidity to valid range - RENAMED from clampTargetTemp
+ * @param humidityPct Humidity to clamp
+ * @return Clamped humidity
+ */
+float ControlSystem::clampTargetHumidity(float humidityPct) {
+    if (humidityPct < HUMIDITY_MIN_PCT) {
+        return HUMIDITY_MIN_PCT;
+    } else if (humidityPct > HUMIDITY_MAX_PCT) {
+        return HUMIDITY_MAX_PCT;
+    }
+    return humidityPct;
 }
