@@ -30,10 +30,6 @@ struct SystemState {
     // Feature switch
     bool featureEnabled;     // Feature switch state
 
-    // Safety state
-    SafetyEvent lastSafetyEvent;  // Last safety event - NEW
-    bool safetyLocked;       // Safety lock active flag - NEW
-
     // Network state
     bool wifiConnected;      // WiFi connection status - NEW
     bool mqttConnected;     // MQTT connection status - NEW
@@ -67,13 +63,6 @@ public:
      * @param humidity Humidity reading
      */
     static void updateSensorReadings(float temp, float humidity);
-
-    /**
-     * Update safety state (atomic operation)
-     * @param event Last safety event
-     * @param locked Safety lock status
-     */
-    static void updateSafetyState(SafetyEvent event, bool locked);
 
     /**
      * Update network state (atomic operation)

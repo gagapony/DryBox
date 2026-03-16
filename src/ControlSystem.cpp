@@ -24,8 +24,6 @@ SystemState ControlSystem::state = {
     .ptcEnabled = false,
     .fanPWM = 0,
     .featureEnabled = true,
-    .lastSafetyEvent = SAFETY_NONE,
-    .safetyLocked = false,
     .wifiConnected = false,
     .mqttConnected = false,
     .modeBeforeReadOnly = MODE_AUTO  // FIX: Added for thread-safe tracking
@@ -74,8 +72,6 @@ void ControlSystem::init() {
     state.ptcEnabled = false;
     state.fanPWM = 0;
     state.featureEnabled = true;
-    state.lastSafetyEvent = SAFETY_NONE;
-    state.safetyLocked = false;
     state.wifiConnected = false;
     state.mqttConnected = false;
     state.modeBeforeReadOnly = MODE_AUTO;  // FIX: Added for thread-safe tracking
@@ -134,18 +130,6 @@ void ControlSystem::updateSensorReadings(float temp, float humidity) {
     portENTER_CRITICAL(&stateMutex);
     state.currentTemp = temp;
     state.currentHumidity = humidity;
-    portEXIT_CRITICAL(&stateMutex);
-}
-
-/**
- * @brief Update safety state (atomic operation) - v2.1
- * @param event Last safety event
- * @param locked Safety lock status
- */
-void ControlSystem::updateSafetyState(SafetyEvent event, bool locked) {
-    portENTER_CRITICAL(&stateMutex);
-    state.lastSafetyEvent = event;
-    state.safetyLocked = locked;
     portEXIT_CRITICAL(&stateMutex);
 }
 

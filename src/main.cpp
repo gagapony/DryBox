@@ -16,7 +16,6 @@
 #include "ButtonDriver.h"
 #include "DisplayManager.h"
 #include "ControlSystem.h"
-#include "SafetyGuard.h"
 #include "NetworkManager.h"
 #include "InputHandler.h"
 
@@ -135,21 +134,7 @@ void taskControl(void* pvParameters) {
         // 2. Update sensor readings atomically
         ControlSystem::updateSensorReadings(temp, humidity);
 
-        // 3. Check safety (updated signature - v2.1)
-        SafetyGuard::check(temp, humidity, sensorOK);
-        SafetyEvent lastEvent = SafetyGuard::getLastEvent();
-        bool safetyLocked = SafetyGuard::isLocked();
-
-        if (safetyLocked) {
-            ControlSystem::enablePTC(false);
-            PWMDriver::setPTCPWM(0);
-            log("Safety lock active: %s", SafetyGuard::getEventName(lastEvent));
-        }
-
-        // 4. Update safety state atomically
-        ControlSystem::updateSafetyState(lastEvent, safetyLocked);
-
-        // 5. Handle input
+        // 3. Handle input
         InputEvent inputEvent = InputHandler::getEvent();
         if (inputEvent != INPUT_NONE) {
             processInputEvent(inputEvent);
@@ -300,10 +285,6 @@ void setup() {
     // Initialize control system (creates SystemState)
     log("Initializing control system...");
     ControlSystem::init();
-
-    // Initialize safety guard
-    log("Initializing safety guard...");
-    SafetyGuard::init();
 
     // Initialize network manager
     log("Initializing network manager...");

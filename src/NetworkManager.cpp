@@ -7,7 +7,6 @@
 
 #include "NetworkManager.h"
 #include "ControlSystem.h"
-#include "SafetyGuard.h"
 #include <ArduinoJson.h>
 
 // External log function (defined in main.cpp)
@@ -381,8 +380,6 @@ bool NetworkManager::buildAttributesJSON(char* buffer, size_t size) {
 
     doc["device_id"] = deviceID;
     doc["uptime_seconds"] = millis() / MS_TO_SEC;
-    doc["safety_locked"] = SafetyGuard::isLocked();
-    doc["last_safety_event"] = SafetyGuard::getEventName(SafetyGuard::getLastEvent());
     doc["soft_start_active"] = ControlSystem::isSoftStartActive();
     // REMOVED: cooldown_active (cooldown logic removed in v2.0)
 
@@ -417,7 +414,7 @@ bool NetworkManager::buildDiscoveryJSON(char* buffer, size_t size) {
     doc["name"] = "Smart Drying Module";
     doc["unique_id"] = "smart-drying-climate-" + deviceID;
     doc["min_temp"] = TEMP_THRESHOLD_C;  // Temperature threshold (for fan control)
-    doc["max_temp"] = TEMP_CRITICAL_C;  // Critical temperature (safety limit)
+    doc["max_temp"] = TEMP_THRESHOLD_C;  // Same as min for now
     doc["min_humidity"] = HUMIDITY_MIN_PCT;  // NEW - v2.0
     doc["max_humidity"] = HUMIDITY_MAX_PCT;  // NEW - v2.0
     doc["humidity_step"] = HUMIDITY_STEP_PCT;  // NEW - v2.0

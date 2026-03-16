@@ -50,10 +50,6 @@
 // Fan temperature threshold (NEW - v2.0)
 #define TEMP_THRESHOLD_C       60.0f  // Fan runs when >60°C
 
-// Safety thresholds (CRITICAL: >75°C triggers lock)
-#define TEMP_CRITICAL_C        75.0f
-#define TEMP_CRITICAL_MARGIN_C  0.1f  // Hysteresis margin
-
 // Valid sensor reading range (hardware capability)
 #define TEMP_VALID_MIN_C      -10.0f
 #define TEMP_VALID_MAX_C       85.0f
@@ -96,17 +92,6 @@
 
 // REMOVED: FAN_COOLDOWN_DURATION_MS, FAN_COOLDOWN_PWM_PERCENT
 // REASON: Cooldown logic removed, replaced by temperature threshold control
-
-// ============================================================================
-// SAFETY THRESHOLDS
-// ============================================================================
-
-#define SENSOR_FAILURE_THRESHOLD      5
-#define SENSOR_RECOVERY_INTERVAL_MS   10000  // 10 seconds
-#define TEMP_RISE_TEST_DURATION_MS    180000  // 3 minutes
-#define TEMP_RISE_MIN_C               1.0f
-#define SENSOR_OUT_OF_RANGE_THRESHOLD 2  // Consecutive out-of-range reads
-#define STABLE_READS_THRESHOLD        10  // FIX: Increased from 3 to 10 (1 second at 100ms period)
 
 // ============================================================================
 // TASK PRIORITIES
@@ -286,18 +271,6 @@ enum OperatingMode {
 // Feature toggle names
 #define MODE_NAME_FEATURE_OFF        "OFF"
 #define MODE_NAME_FEATURE_ON         "ON"
-
-// ============================================================================
-// SAFETY EVENTS
-// ============================================================================
-
-enum SafetyEvent {
-    SAFETY_NONE = 0,
-    SAFETY_OVERTEMP,
-    SAFETY_SENSOR_FAILURE,
-    SAFETY_TEMP_RISE_FAILURE,
-    SAFETY_OUT_OF_RANGE
-};
 
 // ============================================================================
 // INPUT EVENTS
