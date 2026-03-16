@@ -5,15 +5,7 @@
 #include "config.h"
 #include "ButtonDriver.h"
 
-enum InputEvent {
-    INPUT_NONE = 0,
-    INPUT_UP_PRESS,
-    INPUT_DOWN_PRESS,
-    INPUT_MODE_PRESS,
-    INPUT_UP_LONG_PRESS,
-    INPUT_DOWN_LONG_PRESS,
-    INPUT_MODE_LONG_PRESS
-};
+// REMOVED: Duplicate InputEvent enum definition - now using definition from config.h
 
 class InputHandler {
 public:

@@ -5,6 +5,9 @@
 #include <U8g2lib.h>
 #include "config.h"
 
+// Forward declaration
+struct SystemState;
+
 class DisplayManager {
 public:
     /**
@@ -13,22 +16,11 @@ public:
     static void init();
 
     /**
-     * Update display with current system state (UPDATED - v2.0)
-     * @param tempC Current temperature in Celsius
-     * @param humidity Current humidity in percentage
-     * @param targetHumidity Target humidity in %RH (NEW - v2.0)
-     * @param ptcPWM PTC heater PWM percentage (0-100) (RENAMED from heatPWM)
-     * @param fanPWM Fan PWM percentage (0-100)
-     * @param fanRPM Fan speed in RPM (optional, can be 0)
-     * @param wifiOK WiFi connection status
-     * @param mqttOK MQTT connection status
+     * Update display with current system state (UPDATED - v2.1)
+     * @param state Reference to unified SystemState structure
      * @param mode Operating mode name string
-     * @param featureEnabled Feature toggle status
-     * @param isReadonlyMode True if in READONLY mode
      */
-    static void update(float tempC, float humidity, float targetHumidity,
-                      uint8_t ptcPWM, uint8_t fanPWM, uint16_t fanRPM,
-                      bool wifiOK, bool mqttOK, const char* mode, bool featureEnabled, bool isReadonlyMode);
+    static void update(const SystemState& state, const char* mode);
 
     /**
      * Clear display

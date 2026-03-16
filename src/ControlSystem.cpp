@@ -288,11 +288,12 @@ void ControlSystem::updatePTCControl(SystemState& state) {
             }
             break;
 
-        case MODE_LOCK:
+        case MODE_LOCK: {
             // Always ON (controlled by PID)
             float humidityError = state.targetHumidity - state.currentHumidity;
             desiredPTCPWM = (uint8_t)ptcPID.compute(humidityError, 0);
             break;
+        }
 
         case MODE_READONLY:
             // Always OFF

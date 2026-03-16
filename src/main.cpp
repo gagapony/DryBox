@@ -148,7 +148,7 @@ void taskControl(void* pvParameters) {
         );
 
         // Check safety
-        SafetyGuard::check(state.currentTemp, state.currentHumidity, sensorOK);
+        SafetyGuard::check(state, sensorOK);
         state.lastSafetyEvent = SafetyGuard::getLastEvent();
         state.safetyLocked = SafetyGuard::isLocked();
 
@@ -202,18 +202,8 @@ void taskNetwork(void* pvParameters) {
         static unsigned long lastStatePublish = 0;
         unsigned long now = millis();
 
-        // TODO: Update NetworkManager::publishState() to use SystemState (see NetworkManager updates below)
-        // For now, publish individual values (will be refactored in next step)
         if (now - lastStatePublish >= TASK_PERIOD_REPORT_MS) {
-            // Temporarily pass individual values (NetworkManager will be updated later)
-            NetworkManager::publishState(
-                state.currentTemp,
-                state.currentHumidity,
-                state.targetHumidity,  // NEW - v2.0
-                state.ptcPWM,          // Renamed from heaterPWM
-                state.fanPWM,
-                (state.ptcPWM > 0)     // PTC state derived from PWM
-            );
+            NetworkManager::publishState(state);
             lastStatePublish = now;
         }
 
@@ -259,21 +249,7 @@ void taskDisplay(void* pvParameters) {
                 modeName = "UNKNOWN";
         }
 
-        // TODO: Update DisplayManager::update() to use SystemState (see DisplayManager updates below)
-        // For now, pass individual values (will be refactored in next step)
-        DisplayManager::update(
-            state.currentTemp,
-            state.currentHumidity,
-            state.targetHumidity,    // NEW - v2.0
-            state.ptcPWM,            // Renamed from heaterPWM
-            state.fanPWM,
-            0,                       // fanRPM (not tracked in v2.0)
-            state.wifiConnected,
-            state.mqttConnected,
-            modeName,
-            state.featureEnabled,
-            (state.mode == MODE_READONLY)
-        );
+        DisplayManager::update(state, modeName);
 
         // Feed watchdog
         esp_task_wdt_reset();

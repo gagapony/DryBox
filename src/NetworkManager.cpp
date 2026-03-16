@@ -183,17 +183,16 @@ void NetworkManager::mqttCallback(char* topic, byte* payload, unsigned int lengt
 }
 
 /**
- * @brief Publish current state to MQTT (UPDATED - v2.0)
+ * @brief Publish current state to MQTT (UPDATED - v2.1)
  */
-bool NetworkManager::publishState(float temp, float humidity, float targetHumidity,
-                                uint8_t ptcPWM, uint8_t fanPWM, bool ptcOn) {
+bool NetworkManager::publishState(const SystemState& state) {
     if (!mqttClient.connected()) {
         return false;
     }
 
     // Determine mode name
     const char* modeName;
-    OperatingMode mode = ControlSystem::getMode();
+    OperatingMode mode = state.mode;
     switch (mode) {
         case MODE_AUTO:
             modeName = MODE_NAME_AUTO;
@@ -212,8 +211,7 @@ bool NetworkManager::publishState(float temp, float humidity, float targetHumidi
     }
 
     char buffer[JSON_BUFFER_SIZE_STATE];
-    if (!buildStateJSON(buffer, sizeof(buffer), temp, humidity, targetHumidity,
-                       ptcPWM, fanPWM, ptcOn, modeName)) {
+    if (!buildStateJSON(buffer, sizeof(buffer), state, modeName)) {
         log("ERROR: State JSON serialization failed (buffer too small)");
         return false;  // FIX: Don't publish truncated data
     }
@@ -340,20 +338,18 @@ void NetworkManager::setCommandCallback(void (*callback)(const char*)) {
 }
 
 /**
- * @brief Build state JSON payload (UPDATED - v2.0)
+ * @brief Build state JSON payload (UPDATED - v2.1)
  * @return true if serialization successful, false if truncated
  */
-bool NetworkManager::buildStateJSON(char* buffer, size_t size, float temp,
-                                   float humidity, float targetHumidity, uint8_t ptcPWM,
-                                   uint8_t fanPWM, bool ptcOn, const char* mode) {
+bool NetworkManager::buildStateJSON(char* buffer, size_t size, const SystemState& state, const char* mode) {
     StaticJsonDocument<JSON_BUFFER_SIZE_STATE> doc;
 
-    doc["temperature"] = round(temp * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;  // Round to 1 decimal
-    doc["humidity"] = round(humidity * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;
-    doc["target_humidity"] = round(targetHumidity * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;  // NEW - v2.0
-    doc["ptc_power"] = ptcPWM;  // RENAMED from heater_power
-    doc["fan_power"] = fanPWM;
-    doc["ptc_state"] = ptcOn ? "ON" : "OFF";  // RENAMED from heater_state
+    doc["temperature"] = round(state.currentTemp * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;  // Round to 1 decimal
+    doc["humidity"] = round(state.currentHumidity * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;
+    doc["target_humidity"] = round(state.targetHumidity * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;  // v2.0
+    doc["ptc_power"] = state.ptcPWM;
+    doc["fan_power"] = state.fanPWM;
+    doc["ptc_state"] = (state.ptcPWM > 0) ? "ON" : "OFF";
     doc["mode"] = mode;
 
     size_t bytesWritten = serializeJson(doc, buffer, size);

@@ -3,14 +3,9 @@
 
 #include <Arduino.h>
 #include "config.h"
+#include "ControlSystem.h"
 
-enum SafetyEvent {
-    SAFETY_NONE = 0,
-    SAFETY_OVERTEMP,
-    SAFETY_SENSOR_FAILURE,
-    SAFETY_TEMP_RISE_FAILURE,
-    SAFETY_OUT_OF_RANGE
-};
+// REMOVED: Duplicate SafetyEvent enum definition - now using definition from config.h
 
 class SafetyGuard {
 public:

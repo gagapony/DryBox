@@ -6,6 +6,9 @@
 #include <WiFi.h>
 #include "config.h"
 
+// Forward declaration
+struct SystemState;
+
 enum NetworkStatus {
     NET_DISCONNECTED = 0,
     NET_CONNECTING,
@@ -43,17 +46,11 @@ public:
     static bool isMQTTConnected();
 
     /**
-     * Publish full system state (UPDATED - v2.0)
-     * @param temp Current temperature
-     * @param humidity Current humidity
-     * @param targetHumidity Target humidity in %RH (NEW - v2.0)
-     * @param ptcPWM PTC heater PWM percentage (RENAMED from heatPWM)
-     * @param fanPWM Fan PWM percentage
-     * @param ptcOn PTC heater state (RENAMED from heaterOn)
+     * Publish full system state (UPDATED - v2.1)
+     * @param state Reference to unified SystemState structure
      * @return true if published successfully
      */
-    static bool publishState(float temp, float humidity, float targetHumidity,
-                            uint8_t ptcPWM, uint8_t fanPWM, bool ptcOn);
+    static bool publishState(const SystemState& state);
 
     /**
      * Publish system attributes
@@ -113,10 +110,8 @@ private:
     static bool connectMQTT();
     static void mqttCallback(char* topic, byte* payload, unsigned int length);
 
-    // JSON Building (UPDATED - v2.0)
-    static bool buildStateJSON(char* buffer, size_t size, float temp,
-                              float humidity, float targetHumidity, uint8_t ptcPWM,
-                              uint8_t fanPWM, bool ptcOn, const char* mode);
+    // JSON Building (UPDATED - v2.1)
+    static bool buildStateJSON(char* buffer, size_t size, const SystemState& state, const char* mode);
     static bool buildAttributesJSON(char* buffer, size_t size);
     static bool buildDiscoveryJSON(char* buffer, size_t size);
 

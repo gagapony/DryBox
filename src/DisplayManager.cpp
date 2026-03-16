@@ -6,6 +6,7 @@
  */
 
 #include "DisplayManager.h"
+#include "ControlSystem.h"
 #include "I2CDriver.h"
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C DisplayManager::u8g2 = U8G2_SSD1306_128X64_NONAME_F_HW_I2C(U8G2_R0, /* reset=*/ U8X8_PIN_NONE);
@@ -31,32 +32,31 @@ void DisplayManager::init() {
 }
 
 /**
- * @brief Update display with current system status (UPDATED - v2.0)
+ * @brief Update display with current system status (UPDATED - v2.1)
  */
-void DisplayManager::update(float tempC, float humidity, float targetHumidity,
-                           uint8_t ptcPWM, uint8_t fanPWM, uint16_t fanRPM,
-                           bool wifiOK, bool mqttOK, const char* mode, bool featureEnabled, bool isReadonlyMode) {
+void DisplayManager::update(const SystemState& state, const char* mode) {
     // Line 1: Temp: XX.X°C  Hum: XX.X%
     snprintf(line1, sizeof(line1), "Temp: %.1f%cC  Hum: %.1f%%",
-             tempC, (char)DEGREE_SYMBOL, humidity);
+             state.currentTemp, (char)DEGREE_SYMBOL, state.currentHumidity);
 
     // Line 2 & 3: Different layout based on READONLY mode (UPDATED - v2.0)
-    if (isReadonlyMode) {
+    if (state.mode == MODE_READONLY) {
         // READONLY layout
         snprintf(line2, sizeof(line2), "--- READ ONLY ---");
         snprintf(line3, sizeof(line3), "Feature: %s",
-                 featureEnabled ? "ON" : "OFF");
+                 state.featureEnabled ? "ON" : "OFF");
     } else {
         // Normal layout (UPDATED - v2.0: shows target humidity and PTC PWM)
         snprintf(line2, sizeof(line2), "Target: %.0f%%RH PTC: %d%%",
-                 targetHumidity, ptcPWM);
+                 state.targetHumidity, state.ptcPWM);
         snprintf(line3, sizeof(line3), "Fan: %d%%  Thresh: %.0f%cC",
-                 fanPWM, TEMP_THRESHOLD_C, (char)DEGREE_SYMBOL);
+                 state.fanPWM, TEMP_THRESHOLD_C, (char)DEGREE_SYMBOL);
     }
 
     // Line 4: WiFi: XX MQTT: XX [MODE]
     snprintf(line4, sizeof(line4), "WiFi: %s MQTT: %s [%s]",
-             wifiOK ? "OK" : "--", mqttOK ? "OK" : "--", mode);
+             state.wifiConnected ? "OK" : "--",
+             state.mqttConnected ? "OK" : "--", mode);
 
     render();
 }

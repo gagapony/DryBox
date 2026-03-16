@@ -30,7 +30,7 @@ float PIDController::compute(float setpoint, float input) {
 
     // Avoid division by zero
     if (deltaTime <= 0.0f) {
-        deltaTime = PID_MIN_TIME_DELTA;
+        deltaTime = PTC_PID_MIN_TIME_DELTA;
     }
 
     // Calculate error
