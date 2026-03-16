@@ -70,23 +70,20 @@ void ControlSystem::init() {
 }
 
 /**
- * @brief Run control cycle (periodic task) - v3.2 simplified
- * Reads internal state, computes control outputs, writes back atomically
+ * @brief Run control cycle (periodic task) - v3.3 refactored
+ * Uses passed state reference, computes control outputs, writes back to state
+ * @param state Reference to SystemState to operate on
  */
-void ControlSystem::runControlCycle() {
-    // 1. Copy current state to local (lock held briefly)
-    SystemState localState = getState();
+void ControlSystem::runControlCycle(SystemState& state) {
+    // Compute control outputs using passed state
+    uint8_t desiredPTCPWM = computePTCPWM(state);
+    uint8_t desiredFanPWM = computeFanPWM(state);
 
-    // 2. Compute control outputs (no lock needed)
-    uint8_t desiredPTCPWM = computePTCPWM(localState);
-    uint8_t desiredFanPWM = computeFanPWM(localState);
+    // Write outputs back to passed state reference
+    state.ptcPWM = desiredPTCPWM;
+    state.fanPWM = desiredFanPWM;
 
-    // 3. Write back atomically (lock held briefly)
-    localState.ptcPWM = desiredPTCPWM;
-    localState.fanPWM = desiredFanPWM;
-    setState(localState);
-
-    // 4. Apply PWM outputs (outside critical section)
+    // Apply PWM outputs (outside critical section)
     PWMDriver::setPTCPWM(desiredPTCPWM);
     PWMDriver::setFanPWM(desiredFanPWM);
 }

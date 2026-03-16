@@ -41,9 +41,10 @@ public:
 
     /**
      * Run control cycle (call periodically from task)
-     * Reads internal state, computes control outputs, writes back atomically
+     * Uses passed state reference, no internal locking
+     * @param state Reference to SystemState to operate on
      */
-    static void runControlCycle();
+    static void runControlCycle(SystemState& state);
 
     /**
      * Get current system state snapshot (copy-based, thread-safe)

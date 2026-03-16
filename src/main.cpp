@@ -60,7 +60,7 @@ void log(const char* format, ...) {
 // ============================================================================
 
 /**
- * @brief Control task - runs every 100ms (UPDATED - v2.1)
+ * @brief Control task - runs every 100ms (UPDATED - v3.3)
  */
 void taskControl(void* pvParameters) {
     // Initialize watchdog for this task
@@ -71,27 +71,31 @@ void taskControl(void* pvParameters) {
     log("Task Control started");
 
     for (;;) {
-        // 1. Read sensor (local variables)
-        float temp, humidity;
-        bool sensorOK = SHT30Driver::readTemperatureHumidity(temp, humidity);
+        // === Get state with lock (start of critical section) ===
+        SystemState state = ControlSystem::getState();
+        // === Unlock (end of critical section) ===
 
-        // 2. Update sensor readings atomically
-        ControlSystem::updateSensorReadings(temp, humidity);
+        // Read sensor directly into state (no temp/humidity temporary variables)
+        bool sensorOK = SHT30Driver::readTemperatureHumidity(state.currentTemp, state.currentHumidity);
 
-        // 3. Handle input (simplified - v3.2)
+        // Handle input (simplified - v3.2)
         InputEvent inputEvent = InputHandler::getEvent();
         if (inputEvent != INPUT_NONE) {
             InputHandler::processEvent(inputEvent);
             InputHandler::clearEvent();
         }
 
-        // 4. Run control cycle (internal state, no parameters - v2.1)
-        ControlSystem::runControlCycle();
+        // Run control cycle (uses state reference, no internal locking)
+        ControlSystem::runControlCycle(state);
 
-        // 7. Feed watchdog
+        // === Set state with lock (start of critical section) ===
+        ControlSystem::setState(state);
+        // === Unlock (end of critical section) ===
+
+        // Feed watchdog
         esp_task_wdt_reset();
 
-        // 8. Wait for next period
+        // Wait for next period
         vTaskDelayUntil(&lastWakeTime, pdMS_TO_TICKS(TASK_PERIOD_CONTROL_MS));
     }
 }
