@@ -186,14 +186,14 @@ void NetworkManager::mqttCallback(char* topic, byte* payload, unsigned int lengt
 }
 
 /**
- * @brief Publish current state to MQTT (UPDATED - v2.1)
+ * @brief Publish current state to MQTT (v2.2: LOCK removed)
  */
 bool NetworkManager::publishState(const SystemState& state) {
     if (!mqttClient.connected()) {
         return false;
     }
 
-    // Determine mode name
+    // Determine mode name (v2.2: LOCK removed)
     const char* modeName;
     OperatingMode mode = state.mode;
     switch (mode) {
@@ -202,9 +202,6 @@ bool NetworkManager::publishState(const SystemState& state) {
             break;
         case MODE_MANUAL:
             modeName = MODE_NAME_MANUAL;
-            break;
-        case MODE_LOCK:
-            modeName = MODE_NAME_LOCK;
             break;
         case MODE_READONLY:
             modeName = MODE_NAME_READONLY;

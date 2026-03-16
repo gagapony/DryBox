@@ -17,6 +17,7 @@ SystemState ControlSystem::state = {
     .currentTemp = 0.0f,
     .currentHumidity = 0.0f,
     .targetHumidity = HUMIDITY_DEFAULT_PCT,
+    .targetTemp = TEMP_TARGET_DEFAULT_C,  // NEW v2.2
     .tempThreshold = TEMP_THRESHOLD_C,
     .mode = MODE_AUTO,
     .ptcPWM = 0,
@@ -66,6 +67,7 @@ void ControlSystem::init() {
     state.currentTemp = 0.0f;
     state.currentHumidity = 0.0f;
     state.targetHumidity = HUMIDITY_DEFAULT_PCT;
+    state.targetTemp = TEMP_TARGET_DEFAULT_C;  // NEW v2.2
     state.tempThreshold = TEMP_THRESHOLD_C;
     state.mode = MODE_AUTO;
     state.ptcPWM = 0;
@@ -164,7 +166,7 @@ void ControlSystem::updateNetworkState(bool wifi, bool mqtt) {
  * @param temp Output temperature
  * @param humidity Output humidity
  */
-void ControlSystem::getSensorReadings(float& temp, float& humidity) const {
+void ControlSystem::getSensorReadings(float& temp, float& humidity) {
     portENTER_CRITICAL(&stateMutex);
     temp = state.currentTemp;
     humidity = state.currentHumidity;
@@ -175,7 +177,7 @@ void ControlSystem::getSensorReadings(float& temp, float& humidity) const {
  * @brief Get target humidity - RENAMED from getTargetTemp
  * @return Target humidity in %RH
  */
-float ControlSystem::getTargetHumidity() const {
+float ControlSystem::getTargetHumidity() {
     portENTER_CRITICAL(&stateMutex);
     float value = state.targetHumidity;
     portEXIT_CRITICAL(&stateMutex);
@@ -194,10 +196,32 @@ void ControlSystem::setTargetHumidity(float humidityPct) {
 }
 
 /**
+ * @brief Get target temperature - NEW v2.2
+ * @return Target temperature in °C
+ */
+float ControlSystem::getTargetTemp() {
+    portENTER_CRITICAL(&stateMutex);
+    float value = state.targetTemp;
+    portEXIT_CRITICAL(&stateMutex);
+    return value;
+}
+
+/**
+ * @brief Set target temperature (clamped to valid range) - NEW v2.2
+ * @param tempC Target temperature in °C
+ */
+void ControlSystem::setTargetTemp(float tempC) {
+    // FIX: Lock state for write access
+    portENTER_CRITICAL(&stateMutex);
+    state.targetTemp = clampTargetTemp(tempC);
+    portEXIT_CRITICAL(&stateMutex);
+}
+
+/**
  * @brief Get current PTC PWM percentage - RENAMED from getHeaterPWM
  * @return PTC PWM (0-100)
  */
-uint8_t ControlSystem::getPTCPWM() const {
+uint8_t ControlSystem::getPTCPWM() {
     portENTER_CRITICAL(&stateMutex);
     uint8_t value = state.ptcPWM;
     portEXIT_CRITICAL(&stateMutex);
@@ -208,7 +232,7 @@ uint8_t ControlSystem::getPTCPWM() const {
  * @brief Get current fan PWM percentage
  * @return Fan PWM (0-100)
  */
-uint8_t ControlSystem::getFanPWM() const {
+uint8_t ControlSystem::getFanPWM() {
     portENTER_CRITICAL(&stateMutex);
     uint8_t value = state.fanPWM;
     portEXIT_CRITICAL(&stateMutex);
@@ -230,7 +254,7 @@ void ControlSystem::enablePTC(bool enable) {
  * @brief Check if PTC heater is enabled - RENAMED from isHeaterEnabled
  * @return true if enabled, false otherwise
  */
-bool ControlSystem::isPTCEnabled() const {
+bool ControlSystem::isPTCEnabled() {
     portENTER_CRITICAL(&stateMutex);
     bool value = state.ptcEnabled;
     portEXIT_CRITICAL(&stateMutex);
@@ -250,7 +274,7 @@ void ControlSystem::startSoftStart() {
  * @brief Check if soft-start is active
  * @return true if soft-start in progress
  */
-bool ControlSystem::isSoftStartActive() const {
+bool ControlSystem::isSoftStartActive() {
     return softStartActive;
 }
 
@@ -258,7 +282,7 @@ bool ControlSystem::isSoftStartActive() const {
  * @brief Get current operating mode
  * @return Current OperatingMode
  */
-OperatingMode ControlSystem::getMode() const {
+OperatingMode ControlSystem::getMode() {
     portENTER_CRITICAL(&stateMutex);
     OperatingMode mode = state.mode;
     portEXIT_CRITICAL(&stateMutex);
@@ -266,27 +290,19 @@ OperatingMode ControlSystem::getMode() const {
 }
 
 /**
- * @brief Set operating mode
+ * @brief Set operating mode - v2.2 simplified (LOCK removed)
  * @param newMode New OperatingMode
  */
 void ControlSystem::setMode(OperatingMode newMode) {
     // FIX: Lock state for write access
     portENTER_CRITICAL(&stateMutex);
 
-    // Handle mode transition logic
+    // Handle mode transition logic (v2.2: LOCK mode removed)
     switch (newMode) {
-        case MODE_LOCK:
-            // Safety lock mode: disable PTC and reset soft-start
-            state.ptcEnabled = false;
-            softStartActive = false;
-            // Cooldown logic removed - fan controlled by temperature threshold
-            break;
-
         case MODE_READONLY:
             // Read-only mode: disable PTC and reset soft-start
             state.ptcEnabled = false;
             softStartActive = false;
-            // Cooldown logic removed - fan controlled by temperature threshold
             break;
 
         case MODE_AUTO:
@@ -296,7 +312,7 @@ void ControlSystem::setMode(OperatingMode newMode) {
             break;
 
         default:
-            // Unknown mode: treat as LOCK for safety
+            // Unknown mode: safe default - disable PTC
             state.ptcEnabled = false;
             softStartActive = false;
             break;
@@ -313,7 +329,7 @@ void ControlSystem::setMode(OperatingMode newMode) {
  * @brief Check if feature is enabled
  * @return true if feature enabled
  */
-bool ControlSystem::isFeatureEnabled() const {
+bool ControlSystem::isFeatureEnabled() {
     portENTER_CRITICAL(&stateMutex);
     bool enabled = state.featureEnabled;
     portEXIT_CRITICAL(&stateMutex);
@@ -321,7 +337,7 @@ bool ControlSystem::isFeatureEnabled() const {
 }
 
 /**
- * @brief Set feature enabled/disabled - FIX: Thread-safe with inlined mode switch
+ * @brief Set feature enabled/disabled - v2.2 simplified (LOCK removed)
  * @param enabled true to enable, false to disable
  */
 void ControlSystem::setFeatureEnabled(bool enabled) {
@@ -337,11 +353,6 @@ void ControlSystem::setFeatureEnabled(bool enabled) {
 
             // Handle mode transition logic (inlined from setMode)
             switch (state.mode) {
-                case MODE_LOCK:
-                    state.ptcEnabled = false;
-                    softStartActive = false;
-                    break;
-
                 case MODE_READONLY:
                     state.ptcEnabled = false;
                     softStartActive = false;
@@ -353,22 +364,21 @@ void ControlSystem::setFeatureEnabled(bool enabled) {
                     break;
 
                 default:
+                    // Unknown mode: safe default - disable PTC
                     state.ptcEnabled = false;
                     softStartActive = false;
                     break;
             }
         }
     } else {
-        // Feature OFF: save current mode, force READONLY (unless LOCK)
+        // Feature OFF: save current mode, force READONLY
         state.modeBeforeReadOnly = state.mode;
-        if (state.mode != MODE_LOCK) {
-            // FIX: Inline mode switch logic to avoid nested locks
-            state.mode = MODE_READONLY;
+        // FIX: Inline mode switch logic to avoid nested locks
+        state.mode = MODE_READONLY;
 
-            // Handle mode transition logic (inlined from setMode)
-            state.ptcEnabled = false;
-            softStartActive = false;
-        }
+        // Handle mode transition logic (inlined from setMode)
+        state.ptcEnabled = false;
+        softStartActive = false;
     }
 
     portEXIT_CRITICAL(&stateMutex);
@@ -379,7 +389,7 @@ void ControlSystem::setFeatureEnabled(bool enabled) {
 // ============================================================================
 
 /**
- * @brief Compute PTC PWM output from state (pure function, no side effects) - v2.1
+ * @brief Compute PTC PWM output from state (pure function, no side effects) - v2.2
  * @param state Reference to SystemState
  * @return Desired PTC PWM (0-100)
  */
@@ -388,46 +398,43 @@ uint8_t ControlSystem::computePTCPWM(const SystemState& state) {
 
     switch (state.mode) {
         case MODE_AUTO:
-            // Humidity-based PID control
-            if (state.featureEnabled && state.ptcEnabled) {
-                if (softStartActive) {
-                    // Soft start: linear ramp from 0 to PID output over 3 seconds
-                    unsigned long elapsed = millis() - softStartTime;
-                    if (elapsed >= SOFT_START_DURATION_MS) {
-                        softStartActive = false;
-                        // Normal PID control based on humidity
-                        float humidityError = state.targetHumidity - state.currentHumidity;
-                        desiredPTCPWM = (uint8_t)ptcPID.compute(humidityError, 0);
+            // v2.2: Temperature-based PID control with humidity threshold
+            // Note: state.ptcEnabled is NOT modified here (pure function)
+            if (state.featureEnabled) {
+                if (state.currentHumidity > state.targetHumidity) {
+                    // Humidity above threshold: control to targetTemp
+                    float tempError = state.targetTemp - state.currentTemp;
+                    if (softStartActive) {
+                        // Soft start: linear ramp from 0 to PID output
+                        unsigned long elapsed = millis() - softStartTime;
+                        if (elapsed >= SOFT_START_DURATION_MS) {
+                            softStartActive = false;
+                            desiredPTCPWM = (uint8_t)ptcPID.compute(tempError, 0);
+                        } else {
+                            desiredPTCPWM = (uint8_t)((elapsed * PERCENT_MAX) / SOFT_START_DURATION_MS);
+                        }
                     } else {
-                        // Linear ramp during soft start
-                        desiredPTCPWM = (uint8_t)((elapsed * PERCENT_MAX) / SOFT_START_DURATION_MS);
+                        // Normal PID control based on temperature
+                        desiredPTCPWM = (uint8_t)ptcPID.compute(tempError, 0);
                     }
                 } else {
-                    // Normal PID control based on humidity
-                    float humidityError = state.targetHumidity - state.currentHumidity;
-                    desiredPTCPWM = (uint8_t)ptcPID.compute(humidityError, 0);
+                    // Humidity below threshold: PTC off
+                    desiredPTCPWM = 0;
                 }
             } else {
-                // Feature disabled or PTC not enabled
+                // Feature disabled: PTC off
                 desiredPTCPWM = 0;
             }
             break;
 
         case MODE_MANUAL:
-            // ON/OFF control
+            // ON/OFF control (based on ptcEnabled flag)
             if (state.featureEnabled && state.ptcEnabled) {
                 desiredPTCPWM = PERCENT_MAX;  // 100% when ON
             } else {
                 desiredPTCPWM = 0;  // OFF
             }
             break;
-
-        case MODE_LOCK: {
-            // Always ON (controlled by PID)
-            float humidityError = state.targetHumidity - state.currentHumidity;
-            desiredPTCPWM = (uint8_t)ptcPID.compute(humidityError, 0);
-            break;
-        }
 
         case MODE_READONLY:
             // Always OFF
@@ -497,4 +504,18 @@ float ControlSystem::clampTargetHumidity(float humidityPct) {
         return HUMIDITY_MAX_PCT;
     }
     return humidityPct;
+}
+
+/**
+ * @brief Clamp target temperature to valid range - NEW v2.2
+ * @param tempC Temperature to clamp
+ * @return Clamped temperature
+ */
+float ControlSystem::clampTargetTemp(float tempC) {
+    if (tempC < TEMP_TARGET_MIN_C) {
+        return TEMP_TARGET_MIN_C;
+    } else if (tempC > TEMP_TARGET_MAX_C) {
+        return TEMP_TARGET_MAX_C;
+    }
+    return tempC;
 }

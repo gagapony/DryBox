@@ -54,7 +54,7 @@ void log(const char* format, ...) {
 // ============================================================================
 
 /**
- * @brief Process input events from buttons
+ * @brief Process input events from buttons - v2.2 simplified (LOCK removed)
  */
 void processInputEvent(InputEvent event) {
     OperatingMode currentMode = ControlSystem::getMode();
@@ -62,8 +62,8 @@ void processInputEvent(InputEvent event) {
     switch (event) {
         case INPUT_UP_PRESS:
         case INPUT_DOWN_PRESS:
-            // Disable humidity adjustment in LOCK and READONLY modes
-            if (currentMode != MODE_LOCK && currentMode != MODE_READONLY) {
+            // Disable humidity adjustment in READONLY mode only (v2.2: LOCK removed)
+            if (currentMode != MODE_READONLY) {
                 float currentTarget = ControlSystem::getTargetHumidity();
                 float newTarget = (event == INPUT_UP_PRESS) ?
                                 currentTarget + HUMIDITY_STEP_PCT :
@@ -78,24 +78,16 @@ void processInputEvent(InputEvent event) {
             break;
 
         case INPUT_MODE_PRESS:
-            if (currentMode == MODE_LOCK) {
-                if (!SafetyGuard::isLocked()) {
-                    ControlSystem::setMode(SafetyGuard::getSafeMode());
-                    log("Mode restored after lock");
-                } else {
-                    log("Cannot exit LOCK mode - safety event active");
-                }
+            // Feature OFF 时在 READONLY 和其他模式切换（v2.2: LOCK removed）
+            if (!ControlSystem::isFeatureEnabled()) {
+                // Feature OFF: toggle between READONLY and AUTO
+                OperatingMode newMode = (currentMode == MODE_READONLY) ?
+                                     MODE_AUTO : MODE_READONLY;
+                ControlSystem::setMode(newMode);
             } else {
-                // Feature OFF 时只在 READONLY 和 LOCK 切换
-                if (!ControlSystem::isFeatureEnabled()) {
-                    OperatingMode newMode = (currentMode == MODE_READONLY) ?
-                                         MODE_LOCK : MODE_READONLY;
-                    ControlSystem::setMode(newMode);
-                } else {
-                    // 正常循环：AUTO → MANUAL → READONLY → LOCK → AUTO
-                    OperatingMode newMode = (OperatingMode)((currentMode + 1) % NUM_MODES);
-                    ControlSystem::setMode(newMode);
-                }
+                // 正常循环：AUTO → MANUAL → READONLY → AUTO (v2.2: LOCK removed)
+                OperatingMode newMode = (OperatingMode)((currentMode + 1) % NUM_MODES);
+                ControlSystem::setMode(newMode);
             }
             break;
 
@@ -229,7 +221,7 @@ void taskDisplay(void* pvParameters) {
         // 1. Get safe snapshot
         SystemState state = ControlSystem::getState();
 
-        // 2. Get mode name
+        // 2. Get mode name (v2.2: LOCK removed)
         const char* modeName;
         switch (state.mode) {
             case MODE_AUTO:
@@ -237,9 +229,6 @@ void taskDisplay(void* pvParameters) {
                 break;
             case MODE_MANUAL:
                 modeName = MODE_NAME_MANUAL;
-                break;
-            case MODE_LOCK:
-                modeName = MODE_NAME_LOCK;
                 break;
             case MODE_READONLY:
                 modeName = MODE_NAME_READONLY;

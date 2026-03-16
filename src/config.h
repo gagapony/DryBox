@@ -42,6 +42,11 @@
 // TEMPERATURE CONSTANTS (ALL IN °C)
 // ============================================================================
 
+// Target temperature range (NEW - v2.2)
+#define TEMP_TARGET_MIN_C      30.0f  // 30°C minimum target
+#define TEMP_TARGET_MAX_C      50.0f  // 50°C maximum target
+#define TEMP_TARGET_DEFAULT_C  40.0f  // 40°C default target
+
 // Fan temperature threshold (NEW - v2.0)
 #define TEMP_THRESHOLD_C       60.0f  // Fan runs when >60°C
 
@@ -210,7 +215,7 @@
 // OPERATING MODES CONSTANTS
 // ============================================================================
 
-#define NUM_MODES                    4       // Number of operating modes
+#define NUM_MODES                    3       // Number of operating modes (v2.2: LOCK removed)
 
 // ============================================================================
 // DISPLAY SETTINGS
@@ -270,14 +275,12 @@ enum ButtonIndex {
 enum OperatingMode {
     MODE_AUTO = 0,
     MODE_MANUAL = 1,
-    MODE_LOCK = 2,
-    MODE_READONLY = 3
+    MODE_READONLY = 2
 };
 
 // Mode names for display/MQTT
 #define MODE_NAME_AUTO              "AUTO"
 #define MODE_NAME_MANUAL            "MANUAL"
-#define MODE_NAME_LOCK              "LOCK"
 #define MODE_NAME_READONLY          "READ"
 
 // Feature toggle names

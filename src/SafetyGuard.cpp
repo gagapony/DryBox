@@ -153,7 +153,7 @@ void SafetyGuard::check(float temp, float humidity, bool sensorOK) {
 }
 
 /**
- * @brief Trigger safety lock on critical event
+ * @brief Trigger safety lock on critical event - v2.2 (LOCK mode removed)
  */
 void SafetyGuard::triggerLock(SafetyEvent event) {
     if (!locked) {
@@ -161,7 +161,7 @@ void SafetyGuard::triggerLock(SafetyEvent event) {
         lastEvent = event;
         lockTime = millis();
         modeBeforeLock = ControlSystem::getMode();
-        ControlSystem::setMode(MODE_LOCK);
+        ControlSystem::setMode(MODE_READONLY);  // v2.2: Use READONLY instead of LOCK
         ControlSystem::enablePTC(false);  // RENAMED from enableHeater
         // Force PTC off via PWM driver
         PWMDriver::setPTCPWM(0);  // RENAMED from setHeaterPWM

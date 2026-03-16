@@ -16,10 +16,11 @@ struct SystemState {
 
     // Control targets (user-adjustable)
     float targetHumidity;     // Target humidity threshold (%RH) - NEW
+    float targetTemp;         // Target temperature for PTC (°C) - NEW v2.2
     float tempThreshold;      // Fan temperature threshold (°C) - NEW
 
     // PTC heater state
-    OperatingMode mode;       // Operating mode (AUTO/MANUAL/LOCK/READONLY)
+    OperatingMode mode;       // Operating mode (AUTO/MANUAL/READONLY) - v2.2: LOCK removed
     uint8_t ptcPWM;          // PTC heater PWM (0-100) - Renamed from heaterPWM
     bool ptcEnabled;         // PTC heater enabled flag - Renamed from heaterEnabled
 
@@ -86,13 +87,13 @@ public:
      * @param temp Output temperature
      * @param humidity Output humidity
      */
-    static void getSensorReadings(float& temp, float& humidity) const;
+    static void getSensorReadings(float& temp, float& humidity);
 
     /**
      * Get target humidity - RENAMED from getTargetTemp
      * @return Target humidity in %RH
      */
-    static float getTargetHumidity() const;
+    static float getTargetHumidity();
 
     /**
      * Set target humidity - RENAMED from setTargetTemp
@@ -101,16 +102,28 @@ public:
     static void setTargetHumidity(float humidityPct);
 
     /**
+     * Get target temperature - NEW v2.2
+     * @return Target temperature in °C
+     */
+    static float getTargetTemp();
+
+    /**
+     * Set target temperature - NEW v2.2
+     * @param tempC Target temperature in °C
+     */
+    static void setTargetTemp(float tempC);
+
+    /**
      * Get current PTC PWM percentage - RENAMED from getHeaterPWM
      * @return PTC PWM (0-100)
      */
-    static uint8_t getPTCPWM() const;
+    static uint8_t getPTCPWM();
 
     /**
      * Get current fan PWM percentage
      * @return Fan PWM (0-100)
      */
-    static uint8_t getFanPWM() const;
+    static uint8_t getFanPWM();
 
     /**
      * Enable or disable PTC heater - RENAMED from enableHeater
@@ -122,7 +135,7 @@ public:
      * Check if PTC heater is enabled - RENAMED from isHeaterEnabled
      * @return true if enabled, false otherwise
      */
-    static bool isPTCEnabled() const;
+    static bool isPTCEnabled();
 
     /**
      * Start soft-start sequence
@@ -133,13 +146,13 @@ public:
      * Check if soft-start is active
      * @return true if soft-start in progress
      */
-    static bool isSoftStartActive() const;
+    static bool isSoftStartActive();
 
     /**
      * Get current operating mode
      * @return Current OperatingMode
      */
-    static OperatingMode getMode() const;
+    static OperatingMode getMode();
 
     /**
      * Set operating mode
@@ -151,7 +164,7 @@ public:
      * Check if feature is enabled
      * @return true if feature enabled
      */
-    static bool isFeatureEnabled() const;
+    static bool isFeatureEnabled();
 
     /**
      * Set feature enabled/disabled
@@ -185,6 +198,13 @@ private:
      * @return Clamped humidity
      */
     static float clampTargetHumidity(float humidityPct);
+
+    /**
+     * Clamp target temperature to valid range - NEW v2.2
+     * @param tempC Temperature to clamp
+     * @return Clamped temperature
+     */
+    static float clampTargetTemp(float tempC);
 
     /**
      * Compute PTC PWM output from state (pure function, no side effects)
