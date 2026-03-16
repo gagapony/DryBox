@@ -22,13 +22,14 @@ unsigned long NetworkManager::lastStatePublish = 0;
 unsigned long NetworkManager::lastHeartbeatPublish = 0;
 void (*NetworkManager::commandCallback)(const char*) = nullptr;
 String NetworkManager::deviceID = "";
+portMUX_TYPE NetworkManager::deviceIDMutex = portMUX_INITIALIZER_UNLOCKED;  // FIX: Mutex for thread-safe deviceID access
 
 /**
  * @brief Initialize network manager (WiFi and MQTT)
  */
 void NetworkManager::init() {
-    // Generate device ID from MAC address
-    deviceID = getDeviceID();
+    // Generate device ID from MAC address (thread-safe)
+    getDeviceID();
 
     // Initialize WiFi
     initWiFi();
@@ -312,9 +313,11 @@ void NetworkManager::processCommand(const char* payload) {
 }
 
 /**
- * @brief Get or generate unique device ID
+ * @brief Get or generate unique device ID - FIX: Thread-safe with mutex
  */
 String NetworkManager::getDeviceID() {
+    portENTER_CRITICAL(&deviceIDMutex);
+
     if (deviceID.length() == 0) {
         char deviceIDBuf[DEVICE_ID_MAX_LEN];
         String mac = WiFi.macAddress();
@@ -329,7 +332,11 @@ String NetworkManager::getDeviceID() {
         deviceIDBuf[j] = '\0';
         deviceID = String(deviceIDBuf);
     }
-    return deviceID;
+
+    String result = deviceID;
+    portEXIT_CRITICAL(&deviceIDMutex);
+
+    return result;
 }
 
 /**

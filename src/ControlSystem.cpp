@@ -26,7 +26,8 @@ SystemState ControlSystem::state = {
     .lastSafetyEvent = SAFETY_NONE,
     .safetyLocked = false,
     .wifiConnected = false,
-    .mqttConnected = false
+    .mqttConnected = false,
+    .modeBeforeReadOnly = MODE_AUTO  // FIX: Added for thread-safe tracking
 };
 
 // PID controllers (UPDATED - v2.0)
@@ -75,6 +76,7 @@ void ControlSystem::init() {
     state.safetyLocked = false;
     state.wifiConnected = false;
     state.mqttConnected = false;
+    state.modeBeforeReadOnly = MODE_AUTO;  // FIX: Added for thread-safe tracking
 
     // Reset soft start
     softStartActive = false;
@@ -105,16 +107,16 @@ void ControlSystem::runControlCycle() {
     state.fanPWM = desiredFanPWM;
     portEXIT_CRITICAL(&stateMutex);
 
-    // 4. Apply PWM outputs (outside critical section)
-    PWMDriver::setPTCPWM(state.ptcPWM);
-    PWMDriver::setFanPWM(state.fanPWM);
+    // 4. Apply PWM outputs (outside critical section) - FIX: Use local variables
+    PWMDriver::setPTCPWM(desiredPTCPWM);
+    PWMDriver::setFanPWM(desiredFanPWM);
 }
 
 /**
  * @brief Get current system state snapshot (copy-based, thread-safe) - v2.1
  * @return Copy of SystemState
  */
-SystemState ControlSystem::getState() const {
+SystemState ControlSystem::getState() {
     portENTER_CRITICAL(&stateMutex);
     SystemState copy = state;
     portEXIT_CRITICAL(&stateMutex);
@@ -319,36 +321,56 @@ bool ControlSystem::isFeatureEnabled() const {
 }
 
 /**
- * @brief Set feature enabled/disabled
+ * @brief Set feature enabled/disabled - FIX: Thread-safe with inlined mode switch
  * @param enabled true to enable, false to disable
  */
 void ControlSystem::setFeatureEnabled(bool enabled) {
-    // FIX: Lock state for write access
     portENTER_CRITICAL(&stateMutex);
 
     state.featureEnabled = enabled;
-    static OperatingMode modeBeforeReadOnly = MODE_AUTO;  // Local static for tracking
 
     if (enabled) {
         // Feature ON: restore previous mode (if currently READONLY)
         if (state.mode == MODE_READONLY) {
-            // Unlock before calling setMode (which also locks)
-            portEXIT_CRITICAL(&stateMutex);
-            setMode(modeBeforeReadOnly);
-            portENTER_CRITICAL(&stateMutex);
+            // FIX: Inline mode switch logic to avoid nested locks
+            state.mode = state.modeBeforeReadOnly;
+
+            // Handle mode transition logic (inlined from setMode)
+            switch (state.mode) {
+                case MODE_LOCK:
+                    state.ptcEnabled = false;
+                    softStartActive = false;
+                    break;
+
+                case MODE_READONLY:
+                    state.ptcEnabled = false;
+                    softStartActive = false;
+                    break;
+
+                case MODE_AUTO:
+                case MODE_MANUAL:
+                    // Normal modes: no special reset needed
+                    break;
+
+                default:
+                    state.ptcEnabled = false;
+                    softStartActive = false;
+                    break;
+            }
         }
     } else {
         // Feature OFF: save current mode, force READONLY (unless LOCK)
-        modeBeforeReadOnly = state.mode;
+        state.modeBeforeReadOnly = state.mode;
         if (state.mode != MODE_LOCK) {
-            // Unlock before calling setMode (which also locks)
-            portEXIT_CRITICAL(&stateMutex);
-            setMode(MODE_READONLY);
-            portENTER_CRITICAL(&stateMutex);
+            // FIX: Inline mode switch logic to avoid nested locks
+            state.mode = MODE_READONLY;
+
+            // Handle mode transition logic (inlined from setMode)
+            state.ptcEnabled = false;
+            softStartActive = false;
         }
     }
 
-    // FIX: Unlock state after modification
     portEXIT_CRITICAL(&stateMutex);
 }
 

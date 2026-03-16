@@ -98,6 +98,7 @@ private:
     static unsigned long lastHeartbeatPublish;
     static void (*commandCallback)(const char*);
     static String deviceID;
+    static portMUX_TYPE deviceIDMutex;  // FIX: Mutex for thread-safe deviceID access
 
     // WiFi Management
     static void initWiFi();

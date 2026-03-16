@@ -72,6 +72,7 @@ private:
     static OperatingMode modeBeforeLock;
     static int stableReads;  // Counter for consecutive stable reads for auto-unlock
     static bool overtempActive;  // FIX: Track overtemp state for hysteresis
+    static bool wasHeating;  // FIX: Moved from local static for multi-task safety
 
     /**
      * Trigger safety lock

@@ -36,6 +36,9 @@ struct SystemState {
     // Network state
     bool wifiConnected;      // WiFi connection status - NEW
     bool mqttConnected;     // MQTT connection status - NEW
+
+    // Feature switch state tracking - FIX: Thread-safe tracking
+    OperatingMode modeBeforeReadOnly;  // Mode before READONLY (for restore)
 };
 
 class ControlSystem {
@@ -55,7 +58,7 @@ public:
      * Get current system state snapshot (copy-based, thread-safe)
      * @return Copy of SystemState
      */
-    static SystemState getState() const;
+    static SystemState getState();
 
     /**
      * Update sensor readings (atomic operation)

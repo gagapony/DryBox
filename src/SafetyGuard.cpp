@@ -25,6 +25,8 @@ unsigned long SafetyGuard::heatingStartTime = 0;
 float SafetyGuard::tempAtHeatingStart = 0.0f;
 OperatingMode SafetyGuard::modeBeforeLock = MODE_AUTO;
 int SafetyGuard::stableReads = 0;
+bool SafetyGuard::overtempActive = false;  // FIX: Initialize overtemp state
+bool SafetyGuard::wasHeating = false;  // FIX: Initialize wasHeating state
 
 /**
  * @brief Initialize the safety guard
@@ -41,6 +43,7 @@ void SafetyGuard::init() {
     modeBeforeLock = MODE_AUTO;
     stableReads = 0;
     overtempActive = false;  // FIX: Initialize overtemp state
+    wasHeating = false;  // FIX: Initialize wasHeating state
 }
 
 /**
@@ -54,7 +57,7 @@ void SafetyGuard::check(float temp, float humidity, bool sensorOK) {
     // Track heating state from ControlSystem (v2.1 - removed SystemState parameter)
     uint8_t ptcPWM = ControlSystem::getPTCPWM();
     bool isHeating = (ptcPWM > 0);
-    static bool wasHeating = false;
+    // FIX: wasHeating is now a static member variable for multi-task safety
 
     if (isHeating && !wasHeating) {
         // Heating just started - record initial temp for rise test
