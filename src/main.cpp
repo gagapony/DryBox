@@ -2,7 +2,7 @@
  * @file main.cpp
  * @brief Main application entry point with FreeRTOS tasks
  * @date 2026-03-16
- * @version 2.0 - Major redesign: Unified SystemState, humidity-based control
+ * @version 3.2 - Simplified: Unified lock scope, UP/DOWN temp in MANUAL only
  */
 
 #include <Arduino.h>
@@ -49,57 +49,11 @@ void log(const char* format, ...) {
 }
 
 // ============================================================================
-// INPUT EVENT PROCESSING (UPDATED - v2.0: Humidity adjustment)
+// INPUT EVENT PROCESSING (REMOVED - v3.2)
 // ============================================================================
 
-/**
- * @brief Process input events from buttons - v2.2 simplified (LOCK removed)
- */
-void processInputEvent(InputEvent event) {
-    OperatingMode currentMode = ControlSystem::getMode();
-
-    switch (event) {
-        case INPUT_UP_PRESS:
-        case INPUT_DOWN_PRESS:
-            // Disable humidity adjustment in READONLY mode only (v2.2: LOCK removed)
-            if (currentMode != MODE_READONLY) {
-                float currentTarget = ControlSystem::getTargetHumidity();
-                float newTarget = (event == INPUT_UP_PRESS) ?
-                                currentTarget + HUMIDITY_STEP_PCT :
-                                currentTarget - HUMIDITY_STEP_PCT;
-                ControlSystem::setTargetHumidity(newTarget);
-                if (event == INPUT_UP_PRESS) {
-                    log("Target humidity increased to %.0f%%RH", newTarget);
-                } else {
-                    log("Target humidity decreased to %.0f%%RH", newTarget);
-                }
-            }
-            break;
-
-        case INPUT_MODE_PRESS:
-            // Short press: cycle modes (AUTO → MANUAL → READONLY → AUTO)
-            {
-                OperatingMode newMode = (OperatingMode)((currentMode + 1) % NUM_MODES);
-                ControlSystem::setMode(newMode);
-            }
-            break;
-
-        case INPUT_UP_LONG_PRESS:
-        case INPUT_DOWN_LONG_PRESS:
-            // Reserved for future features
-            log("Long press detected (reserved for future features)");
-            break;
-
-        case INPUT_MODE_LONG_PRESS:
-            // Reserved for future features
-            log("MODE button long press (reserved for future features)");
-            break;
-
-        case INPUT_NONE:
-        default:
-            break;
-    }
-}
+// REMOVED: processInputEvent() - now handled by InputHandler::processEvent()
+// Simplified: UP/DOWN adjust temperature only in MANUAL mode
 
 // ============================================================================
 // FREE RTOS TASKS
@@ -124,14 +78,14 @@ void taskControl(void* pvParameters) {
         // 2. Update sensor readings atomically
         ControlSystem::updateSensorReadings(temp, humidity);
 
-        // 3. Handle input
+        // 3. Handle input (simplified - v3.2)
         InputEvent inputEvent = InputHandler::getEvent();
         if (inputEvent != INPUT_NONE) {
-            processInputEvent(inputEvent);
+            InputHandler::processEvent(inputEvent);
             InputHandler::clearEvent();
         }
 
-        // 6. Run control cycle (internal state, no parameters - v2.1)
+        // 4. Run control cycle (internal state, no parameters - v2.1)
         ControlSystem::runControlCycle();
 
         // 7. Feed watchdog
@@ -237,7 +191,7 @@ void setup() {
 
     log("========================================");
     log("Smart Drying Module Booting...");
-    log("Version: 2.0 - Humidity-Based Control");
+    log("Version: 3.2 - Simplified Control");
     log("========================================");
 
     // Initialize system watchdog (ONE TIME ONLY)

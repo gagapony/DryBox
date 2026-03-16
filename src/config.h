@@ -47,6 +47,9 @@
 #define TEMP_TARGET_MAX_C      50.0f  // 50°C maximum target
 #define TEMP_TARGET_DEFAULT_C  40.0f  // 40°C default target
 
+// Temperature adjustment step for manual mode (NEW - v2.2)
+#define TEMP_STEP_C            1.0f  // 1°C per button press in MANUAL mode
+
 // Fan temperature threshold (NEW - v2.0)
 #define TEMP_THRESHOLD_C       60.0f  // Fan runs when >60°C
 

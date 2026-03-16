@@ -2,9 +2,11 @@
  * @file InputHandler.cpp
  * @brief Input event handler for button press and long press detection
  * @date 2026-03-12
+ * @version 3.2 - Simplified: UP/DOWN adjust temp in MANUAL mode only
  */
 
 #include "InputHandler.h"
+#include "ControlSystem.h"
 
 InputEvent InputHandler::lastEvent = INPUT_NONE;
 bool InputHandler::initialized = false;
@@ -75,4 +77,45 @@ void InputHandler::clearEvent() {
  */
 bool InputHandler::hasEvent() {
     return lastEvent != INPUT_NONE;
+}
+
+/**
+ * @brief Process input event directly in InputHandler (NEW - v3.2)
+ * Simplified: UP/DOWN adjust temperature only in MANUAL mode
+ */
+void InputHandler::processEvent(InputEvent event) {
+    OperatingMode currentMode = ControlSystem::getMode();
+
+    switch (event) {
+        case INPUT_UP_PRESS:
+        case INPUT_DOWN_PRESS:
+            // Only adjust temperature in MANUAL mode
+            if (currentMode == MODE_MANUAL) {
+                float currentTarget = ControlSystem::getTargetTemp();
+                float newTarget = (event == INPUT_UP_PRESS) ?
+                                  currentTarget + TEMP_STEP_C :
+                                  currentTarget - TEMP_STEP_C;
+                ControlSystem::setTargetTemp(newTarget);
+            }
+            // AUTO/READONLY: do nothing (buttons disabled)
+            break;
+
+        case INPUT_MODE_PRESS:
+            // Short press: cycle modes (AUTO → MANUAL → READONLY → AUTO)
+            {
+                OperatingMode newMode = (OperatingMode)((currentMode + 1) % NUM_MODES);
+                ControlSystem::setMode(newMode);
+            }
+            break;
+
+        case INPUT_UP_LONG_PRESS:
+        case INPUT_DOWN_LONG_PRESS:
+        case INPUT_MODE_LONG_PRESS:
+            // Reserved for future features
+            break;
+
+        case INPUT_NONE:
+        default:
+            break;
+    }
 }

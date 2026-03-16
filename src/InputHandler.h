@@ -36,6 +36,13 @@ public:
      */
     static bool hasEvent();
 
+    /**
+     * Process input event directly (NEW - v3.2)
+     * Simplified: UP/DOWN adjust temperature only in MANUAL mode
+     * @param event Input event to process
+     */
+    static void processEvent(InputEvent event);
+
 private:
     static InputEvent lastEvent;
     static bool initialized;

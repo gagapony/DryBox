@@ -52,6 +52,12 @@ public:
     static SystemState getState();
 
     /**
+     * Set system state atomically (NEW - v3.2 for unified locking)
+     * @param newState New SystemState to set
+     */
+    static void setState(const SystemState& newState);
+
+    /**
      * Update sensor readings (atomic operation)
      * @param temp Temperature reading
      * @param humidity Humidity reading
