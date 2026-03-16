@@ -1,0 +1,25 @@
+{
+  "editor.formatOnSave": true,
+  "editor.tabSize": 4,
+  "editor.insertSpaces": true,
+  "editor.detectIndentation": true,
+  "editor.wordWrap": "off",
+  "editor.minimap.enabled": false,
+  "files.exclude": {
+    "**/.pio": true,
+    "**/.pioenv": true,
+    "**/lib": true
+  },
+  "files.associations": {
+    "*.ino": "cpp",
+    "*.h": "c",
+    "*.cpp": "cpp"
+  },
+  "C_Cpp.errorSquiggles": "enabled",
+  "C_Cpp.intelliSenseEngine": "default",
+  "C_Cpp.autocomplete": "default",
+  "files.watcherExclude": {
+    "**/.pio/**": true,
+    "**/.pioenv": true
+  }
+}

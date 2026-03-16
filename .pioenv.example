@@ -1,0 +1,12 @@
+# WiFi Configuration
+WIFI_SSID=你的WiFi名称
+WIFI_PASSWORD=你的WiFi密码
+
+# MQTT Configuration
+MQTT_HOST=mqtt.example.com
+MQTT_PORT=1883
+MQTT_USER=homeassistant
+MQTT_PASS=yourpassword
+
+# 注意：将此文件重命名为 .pioenv 并根据实际情况修改配置
+# .pioenv 文件已在 .gitignore 中，不会被提交到版本控制

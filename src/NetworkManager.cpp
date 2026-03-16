@@ -1,0 +1,479 @@
+/**
+ * @file NetworkManager.cpp
+ * @brief WiFi and MQTT communication manager for remote control and monitoring
+ * @date 2026-03-12
+ */
+
+#include "NetworkManager.h"
+#include "ControlSystem.h"
+#include "SafetyGuard.h"
+#include <ArduinoJson.h>
+
+// External log function (defined in main.cpp)
+extern void log(const char* format, ...);
+
+// Static member initialization
+WiFiClient NetworkManager::wifiClient;
+PubSubClient NetworkManager::mqttClient(wifiClient);
+NetworkStatus NetworkManager::status = NET_DISCONNECTED;
+unsigned long NetworkManager::lastWiFiReconnectAttempt = 0;
+unsigned long NetworkManager::lastStatePublish = 0;
+unsigned long NetworkManager::lastHeartbeatPublish = 0;
+void (*NetworkManager::commandCallback)(const char*) = nullptr;
+String NetworkManager::deviceID = "";
+
+/**
+ * @brief Initialize network manager (WiFi and MQTT)
+ */
+void NetworkManager::init() {
+    // Generate device ID from MAC address
+    deviceID = getDeviceID();
+
+    // Initialize WiFi
+    initWiFi();
+
+    // Initialize MQTT
+    initMQTT();
+}
+
+/**
+ * @brief Update network status and maintain connections
+ */
+void NetworkManager::update() {
+    updateWiFi();
+    updateMQTT();
+}
+
+/**
+ * @brief Get current network status
+ */
+NetworkStatus NetworkManager::getStatus() {
+    return status;
+}
+
+/**
+ * @brief Check if WiFi is connected
+ */
+bool NetworkManager::isConnected() {
+    return (WiFi.status() == WL_CONNECTED);
+}
+
+/**
+ * @brief Check if MQTT is connected
+ */
+bool NetworkManager::isMQTTConnected() {
+    return mqttClient.connected();
+}
+
+/**
+ * @brief Initialize WiFi connection
+ */
+void NetworkManager::initWiFi() {
+    WiFi.mode(WIFI_STA);
+    #ifdef WIFI_SSID
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    #endif
+    lastWiFiReconnectAttempt = millis();
+}
+
+/**
+ * @brief Update WiFi connection status
+ */
+void NetworkManager::updateWiFi() {
+    if (WiFi.status() == WL_CONNECTED) {
+        status = NET_CONNECTED;
+        return;
+    }
+
+    unsigned long now = millis();
+    if (now - lastWiFiReconnectAttempt >= WIFI_RECONNECT_INTERVAL_MS) {
+        lastWiFiReconnectAttempt = now;
+        WiFi.reconnect();
+        status = NET_CONNECTING;
+    }
+}
+
+/**
+ * @brief Force WiFi reconnection
+ */
+bool NetworkManager::connectWiFi() {
+    #ifdef WIFI_SSID
+    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    #endif
+    return true;
+}
+
+/**
+ * @brief Initialize MQTT client
+ */
+void NetworkManager::initMQTT() {
+    #ifdef MQTT_HOST
+    mqttClient.setServer(MQTT_HOST, MQTT_PORT);
+    mqttClient.setCallback(mqttCallback);
+    #endif
+}
+
+/**
+ * @brief Update MQTT connection and loop
+ */
+void NetworkManager::updateMQTT() {
+    if (!isConnected()) {
+        return;
+    }
+
+    if (!mqttClient.connected()) {
+        connectMQTT();
+    }
+
+    mqttClient.loop();
+
+    // Heartbeat publish every 60 seconds
+    unsigned long now = millis();
+    if (now - lastHeartbeatPublish >= TASK_PERIOD_HEARTBEAT_MS) {
+        lastHeartbeatPublish = now;
+        publishAvailability(true);
+    }
+}
+
+/**
+ * @brief Connect to MQTT broker
+ */
+bool NetworkManager::connectMQTT() {
+    #ifdef MQTT_HOST
+    if (mqttClient.connect(deviceID.c_str(),
+                          #ifdef MQTT_USER
+                          MQTT_USER,
+                          MQTT_PASS,
+                          #endif
+                          getAvailabilityTopic().c_str(),
+                          MQTT_QOS_STATE,
+                          true,
+                          "offline")) {
+
+        // Subscribe to command topic
+        mqttClient.subscribe(getCommandTopic().c_str(), MQTT_QOS_COMMAND);
+
+        // Publish discovery and initial state
+        publishDiscovery();
+        publishAvailability(true);
+
+        return true;
+    }
+    #endif
+    return false;
+}
+
+/**
+ * @brief MQTT message callback
+ */
+void NetworkManager::mqttCallback(char* topic, byte* payload, unsigned int length) {
+    // Null-terminate payload
+    char message[length + 1];
+    memcpy(message, payload, length);
+    message[length] = '\0';
+
+    // Process command
+    processCommand(message);
+
+    // Call user callback if set
+    if (commandCallback != nullptr) {
+        commandCallback(message);
+    }
+}
+
+/**
+ * @brief Publish current state to MQTT
+ */
+bool NetworkManager::publishState(float temp, float humidity, float targetTemp,
+                                uint8_t heatPWM, uint8_t fanPWM, bool heaterOn) {
+    if (!mqttClient.connected()) {
+        return false;
+    }
+
+    // Determine mode name
+    const char* modeName;
+    OperatingMode mode = ControlSystem::getMode();
+    switch (mode) {
+        case MODE_AUTO:
+            modeName = MODE_NAME_AUTO;
+            break;
+        case MODE_MANUAL:
+            modeName = MODE_NAME_MANUAL;
+            break;
+        case MODE_LOCK:
+            modeName = MODE_NAME_LOCK;
+            break;
+        default:
+            modeName = "UNKNOWN";
+    }
+
+    char buffer[JSON_BUFFER_SIZE_STATE];
+    if (!buildStateJSON(buffer, sizeof(buffer), temp, humidity, targetTemp,
+                       heatPWM, fanPWM, heaterOn, modeName)) {
+        log("ERROR: State JSON serialization failed (buffer too small)");
+        return false;  // FIX: Don't publish truncated data
+    }
+
+    return mqttClient.publish(getStateTopic().c_str(), buffer, true);
+}
+
+/**
+ * @brief Publish device attributes to MQTT
+ */
+bool NetworkManager::publishAttributes() {
+    if (!mqttClient.connected()) {
+        return false;
+    }
+
+    char buffer[JSON_BUFFER_SIZE_ATTRIBUTES];
+    if (!buildAttributesJSON(buffer, sizeof(buffer))) {
+        log("ERROR: Attributes JSON serialization failed (buffer too small)");
+        return false;  // FIX: Don't publish truncated data
+    }
+
+    return mqttClient.publish(getAttributesTopic().c_str(), buffer, true);
+}
+
+/**
+ * @brief Publish availability status to MQTT
+ */
+bool NetworkManager::publishAvailability(bool available) {
+    if (!mqttClient.connected()) {
+        return false;
+    }
+
+    const char* payload = available ? "online" : "offline";
+    return mqttClient.publish(getAvailabilityTopic().c_str(), payload, true);
+}
+
+/**
+ * @brief Publish Home Assistant discovery config
+ */
+bool NetworkManager::publishDiscovery() {
+    if (!mqttClient.connected()) {
+        return false;
+    }
+
+    char buffer[JSON_BUFFER_SIZE_DISCOVERY];
+    if (!buildDiscoveryJSON(buffer, sizeof(buffer))) {
+        log("ERROR: Discovery JSON serialization failed (buffer too small)");
+        return false;  // FIX: Don't publish truncated data
+    }
+
+    return mqttClient.publish(getDiscoveryTopic().c_str(), buffer, true);
+}
+
+/**
+ * @brief Process JSON command from MQTT
+ */
+void NetworkManager::processCommand(const char* payload) {
+    // Parse JSON command
+    StaticJsonDocument<JSON_BUFFER_SIZE_COMMAND> doc;
+    DeserializationError error = deserializeJson(doc, payload);
+
+    if (error) {
+        return;
+    }
+
+    // Handle power command
+    if (doc.containsKey("power")) {
+        const char* power = doc["power"];
+        if (strcmp(power, "ON") == 0) {
+            ControlSystem::enableHeater(true);
+            ControlSystem::startSoftStart();
+        } else if (strcmp(power, "OFF") == 0) {
+            ControlSystem::enableHeater(false);
+        }
+    }
+
+    // Handle temperature command
+    if (doc.containsKey("target_temperature")) {
+        float targetTemp = doc["target_temperature"];
+        if (targetTemp >= TEMP_MIN_C && targetTemp <= TEMP_MAX_C) {
+            ControlSystem::setTargetTemp(targetTemp);
+        }
+    }
+
+    // Handle mode command
+    if (doc.containsKey("mode")) {
+        const char* mode = doc["mode"];
+        if (strcmp(mode, "auto") == 0) {
+            ControlSystem::setMode(MODE_AUTO);
+        } else if (strcmp(mode, "manual") == 0) {
+            ControlSystem::setMode(MODE_MANUAL);
+        } else if (strcmp(mode, "off") == 0) {
+            ControlSystem::enableHeater(false);
+        }
+    }
+}
+
+/**
+ * @brief Get or generate unique device ID
+ */
+String NetworkManager::getDeviceID() {
+    if (deviceID.length() == 0) {
+        char deviceIDBuf[DEVICE_ID_MAX_LEN];
+        String mac = WiFi.macAddress();
+        // Remove colons and convert to uppercase
+        int j = 0;
+        for (int i = 0; i < mac.length() && j < (DEVICE_ID_MAX_LEN - 1); i++) {
+            char c = mac[i];
+            if (c != ':') {
+                deviceIDBuf[j++] = toupper(c);
+            }
+        }
+        deviceIDBuf[j] = '\0';
+        deviceID = String(deviceIDBuf);
+    }
+    return deviceID;
+}
+
+/**
+ * @brief Set custom command callback
+ */
+void NetworkManager::setCommandCallback(void (*callback)(const char*)) {
+    commandCallback = callback;
+}
+
+/**
+ * @brief Build state JSON payload
+ * @return true if serialization successful, false if truncated
+ */
+bool NetworkManager::buildStateJSON(char* buffer, size_t size, float temp,
+                                   float humidity, float targetTemp, uint8_t heatPWM,
+                                   uint8_t fanPWM, bool heaterOn, const char* mode) {
+    StaticJsonDocument<JSON_BUFFER_SIZE_STATE> doc;
+
+    doc["temperature"] = round(temp * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;  // Round to 1 decimal
+    doc["humidity"] = round(humidity * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;
+    doc["target_temperature"] = round(targetTemp * JSON_FLOAT_SCALE) / JSON_FLOAT_DIVISOR;
+    doc["heater_power"] = heatPWM;
+    doc["fan_power"] = fanPWM;
+    doc["heater_state"] = heaterOn ? "ON" : "OFF";
+    doc["mode"] = mode;
+
+    size_t bytesWritten = serializeJson(doc, buffer, size);
+
+    // FIX: Check for truncation and warning condition
+    // bytesWritten == size means buffer is exactly full or truncated
+    if (bytesWritten == size) {
+        log("WARNING: JSON buffer exactly full, possible truncation (state JSON)");
+    }
+    if (bytesWritten > size) {
+        log("ERROR: JSON buffer too small, data truncated (state JSON)");
+    }
+
+    return (bytesWritten > 0 && bytesWritten < size);
+}
+
+/**
+ * @brief Build attributes JSON payload
+ * @return true if serialization successful, false if truncated
+ */
+bool NetworkManager::buildAttributesJSON(char* buffer, size_t size) {
+    StaticJsonDocument<JSON_BUFFER_SIZE_ATTRIBUTES> doc;
+
+    doc["device_id"] = deviceID;
+    doc["uptime_seconds"] = millis() / MS_TO_SEC;
+    doc["safety_locked"] = SafetyGuard::isLocked();
+    doc["last_safety_event"] = SafetyGuard::getEventName(SafetyGuard::getLastEvent());
+    doc["soft_start_active"] = ControlSystem::isSoftStartActive();
+    doc["cooldown_active"] = ControlSystem::isCooldownActive();
+
+    size_t bytesWritten = serializeJson(doc, buffer, size);
+
+    // FIX: Check for truncation and warning condition
+    if (bytesWritten == size) {
+        log("WARNING: JSON buffer exactly full, possible truncation (attributes JSON)");
+    }
+    if (bytesWritten > size) {
+        log("ERROR: JSON buffer too small, data truncated (attributes JSON)");
+    }
+
+    return (bytesWritten > 0 && bytesWritten < size);
+}
+
+/**
+ * @brief Build Home Assistant discovery JSON payload
+ * @return true if serialization successful, false if truncated
+ */
+bool NetworkManager::buildDiscoveryJSON(char* buffer, size_t size) {
+    StaticJsonDocument<JSON_BUFFER_SIZE_DISCOVERY> doc;
+
+    // Device info
+    JsonObject device = doc.createNestedObject("device");
+    device["identifiers"] = deviceID;
+    device["name"] = "Smart Drying Module";
+    device["model"] = "ESP32-C3";
+    device["manufacturer"] = "Custom";
+
+    // Climate entity config
+    doc["name"] = "Smart Drying Module";
+    doc["unique_id"] = "smart-drying-climate-" + deviceID;
+    doc["min_temp"] = TEMP_MIN_C;
+    doc["max_temp"] = TEMP_MAX_C;
+    doc["temp_step"] = TEMP_STEP_C;
+    doc["modes"] = "auto";
+
+    JsonArray modes = doc.createNestedArray("modes");
+    modes.add("auto");
+    modes.add("manual");
+    modes.add("off");
+
+    doc["power_command_topic"] = getCommandTopic();
+    doc["temperature_command_topic"] = getCommandTopic();
+    doc["temperature_state_topic"] = getStateTopic();
+    doc["current_temperature_topic"] = getStateTopic();
+    doc["availability_topic"] = getAvailabilityTopic();
+    doc["payload_on"] = "ON";
+    doc["payload_off"] = "OFF";
+
+    size_t bytesWritten = serializeJson(doc, buffer, size);
+
+    // FIX: Check for truncation and warning condition
+    if (bytesWritten == size) {
+        log("WARNING: JSON buffer exactly full, possible truncation (discovery JSON)");
+    }
+    if (bytesWritten > size) {
+        log("ERROR: JSON buffer too small, data truncated (discovery JSON)");
+    }
+
+    return (bytesWritten > 0 && bytesWritten < size);
+}
+
+/**
+ * @brief Get MQTT state topic
+ */
+String NetworkManager::getStateTopic() {
+    return String(MQTT_BASE_TOPIC) + "/" + deviceID + "/" + MQTT_STATE_TOPIC;
+}
+
+/**
+ * @brief Get MQTT command topic
+ */
+String NetworkManager::getCommandTopic() {
+    return String(MQTT_BASE_TOPIC) + "/" + deviceID + "/" + MQTT_COMMAND_TOPIC;
+}
+
+/**
+ * @brief Get MQTT attributes topic
+ */
+String NetworkManager::getAttributesTopic() {
+    return String(MQTT_BASE_TOPIC) + "/" + deviceID + "/" + MQTT_ATTRIBUTES_TOPIC;
+}
+
+/**
+ * @brief Get MQTT availability topic
+ */
+String NetworkManager::getAvailabilityTopic() {
+    return String(MQTT_BASE_TOPIC) + "/" + deviceID + "/" + MQTT_AVAILABILITY_TOPIC;
+}
+
+/**
+ * @brief Get Home Assistant discovery topic
+ */
+String NetworkManager::getDiscoveryTopic() {
+    char topicBuffer[JSON_BUFFER_SIZE_CMD];
+    snprintf(topicBuffer, sizeof(topicBuffer), HA_DISCOVERY_TOPIC_TEMPLATE, deviceID.c_str());
+    return String(topicBuffer);
+}
