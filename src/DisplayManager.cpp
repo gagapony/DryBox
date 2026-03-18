@@ -9,7 +9,7 @@
 #include "ControlSystem.h"
 #include "I2CDriver.h"
 
-U8G2_SSD1306_128X64_NONAME_F_HW_I2C DisplayManager::u8g2 = U8G2_SSD1306_128X64_NONAME_F_HW_I2C(U8G2_R0, /* reset=*/ U8X8_PIN_NONE);
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C DisplayManager::u8g2 = U8G2_SSD1306_128X64_NONAME_F_HW_I2C(U8G2_R0, U8X8_PIN_NONE,PIN_I2C_SCL,PIN_I2C_SDA);
 bool DisplayManager::initialized = false;
 
 char DisplayManager::line1[DISPLAY_LINE_MAX_LEN] = "";
@@ -24,6 +24,7 @@ void DisplayManager::init() {
     if (!initialized) {
         u8g2.begin();
         u8g2.clearBuffer();
+        u8g2.setBusClock(I2C_FREQ_HZ);
         u8g2.setFont(u8g2_font_ncenB08_tr);
         u8g2.drawStr(DISPLAY_LINE_X, DISPLAY_LINE_Y1, "Initializing...");
         u8g2.sendBuffer();

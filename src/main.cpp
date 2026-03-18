@@ -107,6 +107,7 @@ void taskNetwork(void* pvParameters) {
     // Initialize watchdog for this task
     esp_task_wdt_add(NULL);
 
+    TickType_t lastWakeTime = xTaskGetTickCount();
     log("Task Network started");
 
     static unsigned long lastStatePublish = 0;
@@ -135,7 +136,7 @@ void taskNetwork(void* pvParameters) {
         esp_task_wdt_reset();
 
         // 6. Small delay to prevent CPU hogging
-        vTaskDelay(pdMS_TO_TICKS(DELAY_100_MS));
+        vTaskDelayUntil(&lastWakeTime, pdMS_TO_TICKS(TASK_PERIOD_NETWORK_MS));
     }
 }
 
