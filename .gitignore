@@ -29,3 +29,6 @@ Thumbs.db
 
 # Dependencies
 lib/README
+
+*.md
+compile_commands.json
